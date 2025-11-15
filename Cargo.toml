@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+
+members = [
+    "core/market-maker-core",
+    "core/market-maker-runner",
+    "libs/db",
+    "libs/logger",
+    "libs/poly-client",
+]
