@@ -18,6 +18,7 @@ async fn test_create_api_key() {
 
     println!("{}", crate::constants::CREDENTIAL_CREATION_WARNING);
 
-    let _ = client.derive_api_key(0).await;
-    println!("Successfully created API credentials: {:?}", client.get_api_creds());
+    let creds = client.create_or_derive_api_key(0).await;
+    
+    println!("Successfully created API credentials: {:?}", creds);
 }

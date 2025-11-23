@@ -37,7 +37,7 @@ pub fn create_level_2_headers(
 ) -> Vec<(String, String)> {
     let timestamp = Utc::now().timestamp().to_string();
     let signature = build_hmac_signature(
-        &creds.api_secret.as_str(),
+        &creds.secret.as_str(),
         &timestamp.as_str(),
         &request_args.method.as_str(),
         &request_args.request_path.as_str(),
@@ -49,7 +49,7 @@ pub fn create_level_2_headers(
         ("POLY_SIGNATURE".to_string(), signature),
         ("POLY_TIMESTAMP".to_string(), timestamp),
         ("POLY_API_KEY".to_string(), creds.api_key.as_str().to_string()),
-        ("POLY_PASSPHRASE".to_string(), creds.api_passphrase.as_str().to_string()),
+        ("POLY_PASSPHRASE".to_string(), creds.passphrase.as_str().to_string()),
     ]
 }
 

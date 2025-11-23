@@ -6,8 +6,8 @@ use alloy_sol_types::sol;
 #[serde(rename_all = "camelCase")]
 pub struct ApiCreds {
     pub api_key: String,
-    pub api_secret: String,
-    pub api_passphrase: String,
+    pub secret: String,
+    pub passphrase: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

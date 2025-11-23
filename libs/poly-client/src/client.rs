@@ -5,8 +5,8 @@ use crate::types::{
     OpenOrderParams, OrderArgs, OrderBookSummary, OrderScoringParams, OrdersScoringParams,
     PartialCreateOrderOptions, PostOrdersArgs, SignedOrder, TradeParams,
 };
-use anyhow::Result;
-use log::info;
+use anyhow::{anyhow, Result};
+use log::{info, warn};
 use reqwest::Client;
 
 enum AuthLevel {
@@ -776,7 +776,7 @@ impl ClobClient {
         Ok(response["price"].as_f64().unwrap())
     }
 
-    pub async fn create_api_key(&mut self, nonce: u64) -> Result<()> {
+    pub async fn create_api_key(&mut self, nonce: u64) -> Result<ApiCreds> {
         let signer = self
             .signer
             .as_ref()
@@ -786,14 +786,11 @@ impl ClobClient {
         let creds: ApiCreds =
             crate::http_helpers::post(&self.http_client, &endpoint, headers, None).await?;
 
-        self.creds = Some(creds);
-
         info!("Got creds: {:?}", self.creds);
-
-        Ok(())
+        Ok(creds)
     }
 
-    pub async fn derive_api_key(&mut self, nonce: u64) -> Result<()> {
+    pub async fn derive_api_key(&mut self, nonce: u64) -> Result<ApiCreds> {
         let signer = self
             .signer
             .as_ref()
@@ -803,18 +800,34 @@ impl ClobClient {
         let creds: ApiCreds =
             crate::http_helpers::get(&self.http_client, &endpoint, headers).await?;
 
-        self.creds = Some(creds);
-
         info!("Got creds: {:?}", self.creds);
 
-        Ok(())
+        Ok(creds)
     }
-    pub async fn create_or_derive_api_key(&mut self, _nonce: u64) -> Result<()> {
-        Ok(())
+    pub async fn create_or_derive_api_key(&mut self, _nonce: u64) -> Result<ApiCreds> {
+        match self.create_api_key(_nonce).await {
+            Ok(keys) => {
+                info!("Successfully created api key: {:?}", keys);
+                return Ok(keys);
+            }
+            Err(e) => {
+                warn!("Could not create api key, already creating, trying to derive");
+            }
+        }
+
+        let keys = self.derive_api_key(_nonce).await?;
+
+        info!("Succesfully derived keys: {:?}", keys);
+
+        Ok(keys)
     }
 
     pub fn get_api_creds(&self) -> Option<&ApiCreds> {
         self.creds.as_ref()
+    }
+    
+    pub fn set_api_creds(&mut self, creds: Option<ApiCreds>) {
+        self.creds = creds;
     }
 }
 

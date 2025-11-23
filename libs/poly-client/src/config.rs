@@ -20,8 +20,8 @@ pub fn get_contract_config(chain_id: u64, neg_risk: bool) -> Option<ContractConf
             },
         ),
     ];
-    let configs: HashMap<u64, ContractConfig> =confs.into_iter().collect();
-    
+    let configs: HashMap<u64, ContractConfig> = confs.into_iter().collect();
+
     let net_risk_confs = [
         (
             137,
