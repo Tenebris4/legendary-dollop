@@ -1,0 +1,43 @@
+use crate::{
+    client::ClobClient,
+    constants::AMOY,
+    types::{OrderArgs, PartialCreateOrderOptions},
+};
+use ethers::types::Address;
+use std::env;
+
+#[tokio::test]
+async fn test_create_order() {
+    dotenvy::dotenv().ok();
+    // THIS IS A DUMMY PRIVATE KEY
+    // REPLACE WITH YOUR OWN FOR TESTING
+    let key = env::var("PRIVATE_KEY").expect("PRIVATE_KEY must be set");
+    let token_id = "63099584499166723696938912801834245359789884653808158281242893092101276172908".to_string();
+
+    let host = "https://clob.polymarket.com".to_string();
+    let chain_id = Some(AMOY);
+    let client = ClobClient::new(host, chain_id, Some(key), None, None, None);
+
+    let order_args = OrderArgs {
+        token_id,
+        price: 0.5,
+        size: 10.0,
+        side: "BUY".to_string(),
+        taker: Address::zero(),
+        expiration: 0,
+        nonce: 0,
+        fee_rate_bps: 0,
+    };
+
+    let options = PartialCreateOrderOptions {
+        tick_size: Some("0.01".to_string()),
+        neg_risk: Some(false),
+    };
+
+    let result = client.create_order(order_args, Some(options)).await;
+
+    assert!(result.is_ok());
+
+    let signed_order = result.unwrap();
+    println!("Signed order created successfully: {:?}", signed_order);
+}
