@@ -1,3 +1,4 @@
+use core::f64::math::round;
 use crate::rounding::{decimal_places, round_down, round_normal, round_up, to_token_decimals};
 use crate::signer::PolySigner;
 use crate::types::{CreateOrderOptions, MarketOrderArgs, OrderArgs, Eip712Order, SignedOrder};
@@ -70,7 +71,7 @@ impl OrderBuilder {
 
         Self {
             signer,
-            sig_type: sig_type.unwrap_or(0), // Default to EOA
+            sig_type: sig_type.unwrap_or(1), // default to email
             funder: funder_address,
         }
     }
@@ -104,7 +105,7 @@ impl OrderBuilder {
             self.signer.get_chain_id(),
             options.neg_risk,
         )
-        .ok_or_else(|| anyhow::anyhow!("Contract config not found for chain ID"))?;
+            .ok_or_else(|| anyhow::anyhow!("Contract config not found for chain ID"))?;
 
         let salt = U256::from(rand::random::<u64>());
 
@@ -168,7 +169,7 @@ impl OrderBuilder {
             self.signer.get_chain_id(),
             options.neg_risk,
         )
-        .ok_or_else(|| anyhow::anyhow!("Contract config not found for chain ID"))?;
+            .ok_or_else(|| anyhow::anyhow!("Contract config not found for chain ID"))?;
 
         let salt = U256::from(rand::random::<u64>());
 
@@ -294,5 +295,16 @@ impl OrderBuilder {
 
         (SELL.to_string(), maker_amount, taker_amount)
     }
-    
+}
+
+pub fn generate_seed() -> U256 {
+    //     now = datetime.now().replace(tzinfo=timezone.utc).timestamp()
+    // return round(now * random())
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let random_value: f64 = rand::random();
+
+    U256::from(round(now * random_value))
 }

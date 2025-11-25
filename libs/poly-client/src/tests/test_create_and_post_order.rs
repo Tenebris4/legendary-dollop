@@ -4,8 +4,8 @@ use crate::{
     constants::AMOY,
     types::{OrderArgs, PartialCreateOrderOptions, ApiCreds},
 };
-use ethers::types::Address;
 use std::env;
+use alloy_primitives::Address;
 
 #[tokio::test]
 async fn test_create_and_post_order() {
@@ -14,22 +14,23 @@ async fn test_create_and_post_order() {
     let _ = env_logger::try_init();
 
     info!("The test has started!");
-    debug!("Here is some hidden detail.");
     // THIS IS A DUMMY PRIVATE KEY
     let key = env::var("PRIVATE_KEY").expect("PRIVATE_KEY must be set");
-    let token_id = "63099584499166723696938912801834245359789884653808158281242893092101276172908".to_string();
+    let token_id = "56606480957388905488783515430819601640929432353106353680720689974997213777138".to_string();
 
     let host = "https://clob.polymarket.com".to_string();
-    let chain_id = Some(AMOY);
+    let chain_id = Some(137);
     let mut client = ClobClient::new(host, chain_id, Some(key), None, None, None);
-    client.create_api_key(0).await.expect("TODO: panic message");
+    let creds = client.create_or_derive_api_key(0).await.expect("Expect getting creds");
+    client.set_api_creds(Some(creds));
+    debug!("API credentials set in client.: {:?}", client.get_api_creds());
 
     let order_args = OrderArgs {
         token_id,
         price: 0.01,
-        size: 1.0,
+        size: 5.0,
         side: "BUY".to_string(),
-        taker: Address::zero(),
+        taker: Address::ZERO,
         expiration: 0,
         nonce: 0,
         fee_rate_bps: 0,

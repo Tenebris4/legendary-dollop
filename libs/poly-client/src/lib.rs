@@ -1,3 +1,6 @@
+#![feature(core_float_math)]
+extern crate core;
+
 pub mod client;
 pub mod config;
 pub mod constants;

@@ -2,10 +2,11 @@ use crate::signer::PolySigner;
 use crate::types::{ApiCreds, ClobAuth, RequestArgs};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
-use log::info;
+use log::{debug, info};
 use sha2::Sha256;
 use alloy_primitives::U256;
 use alloy_sol_types::SolStruct;
+use base64::{decode_config, encode_config, URL_SAFE};
 
 type HmacSha256 = Hmac<Sha256>;
 const CLOB_DOMAIN_NAME: &str = "ClobAuthDomain";
@@ -36,18 +37,25 @@ pub fn create_level_2_headers(
     request_args: &RequestArgs,
 ) -> Vec<(String, String)> {
     let timestamp = Utc::now().timestamp().to_string();
+    debug!("Creating level 2 headers with timestamp: {}\n", timestamp);
+    debug!("Request Args method: {:?}", request_args.method);
+    debug!("Request Args req path: {:?}", request_args.request_path);
+    debug!("API Creds: {:?}", creds);
+    debug!("Body for signature: {:?}\n", request_args.body);
     let signature = build_hmac_signature(
         &creds.secret.as_str(),
         &timestamp.as_str(),
         &request_args.method.as_str(),
         &request_args.request_path.as_str(),
         request_args.body.as_deref(),
-    );
+    ).expect("Failed to build HMAC signature");
+
+    println!("SIGNATURE FOR CREATING LEVEL 2 HEADRS: {:?}", signature);
 
     vec![
         ("POLY_ADDRESS".to_string(), signer.address().to_checksum(None)),
         ("POLY_SIGNATURE".to_string(), signature),
-        ("POLY_TIMESTAMP".to_string(), timestamp),
+        ("POLY_TIMESTAMP".to_string(), timestamp.to_string()),
         ("POLY_API_KEY".to_string(), creds.api_key.as_str().to_string()),
         ("POLY_PASSPHRASE".to_string(), creds.passphrase.as_str().to_string()),
     ]
@@ -59,14 +67,27 @@ fn build_hmac_signature(
     method: &str,
     request_path: &str,
     body: Option<&str>,
-) -> String {
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
+) -> Result<String, anyhow::Error> {
+    debug!("Building HMAC signature with: {}, {}, {}, {:?}",
+        timestamp, method, request_path, body);
+    // 1. Decode the Secret (Base64 URL Safe)
+    // Python: base64.urlsafe_b64decode(secret)
+    let decoded_secret = decode_config(secret, URL_SAFE)?;
+
+    // 2. Construct the Message
+    // Python: str(timestamp) + str(method) + str(requestPath)
     let mut message = format!("{}{}{}", timestamp, method, request_path);
-    if let Some(b) = body {
-        message.push_str(b);
+    
+    if body.is_some() {
+        message.push_str(body.unwrap());
     }
+    debug!("HMAC Message: {}", message);
+    let mut mac = HmacSha256::new_from_slice(&decoded_secret)?;
     mac.update(message.as_bytes());
-    base64::encode(mac.finalize().into_bytes())
+    let result = mac.finalize();
+    let signature = encode_config(result.into_bytes(), URL_SAFE);
+
+    Ok(signature)
 }
 
 async fn sign_clob_auth_message(signer: &PolySigner, timestamp: i64, nonce: u64) -> String {

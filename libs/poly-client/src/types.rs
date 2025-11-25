@@ -10,6 +10,12 @@ pub struct ApiCreds {
     pub passphrase: String,
 }
 
+impl ApiCreds {
+    pub fn get_api_key(&self) -> String {
+        self.api_key.clone()
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestArgs {
@@ -225,6 +231,7 @@ pub struct PostOrdersArgs {
 // This is a placeholder for py_order_utils.model.SignedOrder
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SignedOrder {
+    #[serde(flatten)]
     pub order: Eip712Order,
     pub signature: String,
 }
@@ -257,15 +264,15 @@ sol! {
     struct Eip712Order {
         uint256 salt;
         address maker;
+        address signer;
         address taker;
         uint256 token_id;
         uint256 maker_amount;
         uint256 taker_amount;
-        uint8 side;
-        uint256 fee_rate_bps;
         uint256 nonce;
-        address signer;
         uint256 expiration;
+        uint256 fee_rate_bps;
+        uint8 side;
         uint8 signature_type;
     }
 }

@@ -1,12 +1,8 @@
 use crate::order_builder::OrderBuilder;
 use crate::signer::PolySigner;
-use crate::types::{
-    ApiCreds, BalanceAllowanceParams, BookParams, DropNotificationParams, MarketOrderArgs,
-    OpenOrderParams, OrderArgs, OrderBookSummary, OrderScoringParams, OrdersScoringParams,
-    PartialCreateOrderOptions, PostOrdersArgs, SignedOrder, TradeParams,
-};
-use anyhow::{anyhow, Result};
-use log::{info, warn};
+use crate::types::{ApiCreds, BalanceAllowanceParams, BookParams, DropNotificationParams, MarketOrderArgs, OpenOrderParams, OrderArgs, OrderBookSummary, OrderScoringParams, OrderType, OrdersScoringParams, PartialCreateOrderOptions, PostOrdersArgs, SignedOrder, TradeParams};
+use anyhow::{Result, anyhow};
+use log::{debug, info, warn};
 use reqwest::Client;
 
 enum AuthLevel {
@@ -25,7 +21,7 @@ pub struct ClobClient {
     http_client: Client,
 }
 
-fn signed_order_to_json_value(signed_order: SignedOrder) -> serde_json::Value {
+fn signed_order_to_json_value(signed_order: SignedOrder, owner: String, order_type: String) -> serde_json::Value {
     let side_str = if signed_order.order.side == 0 {
         "BUY".to_string()
     } else {
@@ -34,7 +30,7 @@ fn signed_order_to_json_value(signed_order: SignedOrder) -> serde_json::Value {
 
     serde_json::json!({
         "order": {
-            "salt": signed_order.order.salt.to_string(),
+            "salt": signed_order.order.salt.into_limbs()[0],
             "maker": signed_order.order.maker.to_checksum(None),
             "signer": signed_order.order.signer.to_checksum(None),
             "taker": signed_order.order.taker.to_checksum(None),
@@ -46,8 +42,10 @@ fn signed_order_to_json_value(signed_order: SignedOrder) -> serde_json::Value {
             "feeRateBps": signed_order.order.fee_rate_bps.to_string(),
             "side": side_str,
             "signatureType": signed_order.order.signature_type,
+            "signature": signed_order.signature,
         },
-        "signature": signed_order.signature,
+        "owner": owner,
+        "orderType": order_type,
     })
 }
 
@@ -248,6 +246,7 @@ impl ClobClient {
                 .unwrap_or_default(),
             neg_risk: options.as_ref().and_then(|o| o.neg_risk).unwrap_or(false),
         };
+
         builder.create_order(order_args, create_opts).await
     }
 
@@ -271,20 +270,17 @@ impl ClobClient {
         builder.create_market_order(order_args, create_opts).await
     }
 
-    pub async fn post_orders(&self, args: Vec<PostOrdersArgs>) -> Result<serde_json::Value> {
+    pub async fn post_orders(&self, args: Vec<PostOrdersArgs>, order_type: OrderType) -> Result<serde_json::Value> {
         let signer = self
             .signer
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
-        let creds = self
-            .creds
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
+        let creds = self.get_api_creds().ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
 
         let orders_json: Vec<serde_json::Value> = args
             .into_iter()
             .map(|arg| {
-                let mut order_val = signed_order_to_json_value(arg.order);
+                let mut order_val = signed_order_to_json_value(arg.order, creds.get_api_key(), serde_plain::to_string(&order_type).unwrap());
                 if let Some(order_type) = arg.order_type {
                     order_val["orderType"] = serde_json::to_value(order_type).unwrap();
                 }
@@ -303,18 +299,24 @@ impl ClobClient {
         crate::http_helpers::post(&self.http_client, &url, headers, Some(body)).await
     }
 
-    pub async fn post_order(&self, order: SignedOrder) -> Result<serde_json::Value> {
+    pub async fn post_order(&self, order: SignedOrder, order_type: OrderType) -> Result<serde_json::Value> {
         let signer = self
             .signer
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
+
         let creds = self
             .creds
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
 
-        let order_json = signed_order_to_json_value(order);
+        let order_json = signed_order_to_json_value(
+            order,
+            creds.get_api_key(),
+            serde_plain::to_string(&order_type).unwrap());
         let body = serde_json::to_string(&order_json)?;
+
+        info!("Posting order with body: {}", body);
         let request_args = crate::types::RequestArgs {
             method: "POST".to_string(),
             request_path: crate::endpoints::POST_ORDER.to_string(),
@@ -331,7 +333,9 @@ impl ClobClient {
         options: Option<PartialCreateOrderOptions>,
     ) -> Result<serde_json::Value> {
         let order = self.create_order(order_args, options).await?;
-        self.post_order(order).await
+        info!("Created order: {}", serde_json::to_string(&order).unwrap());
+
+        self.post_order(order, OrderType::Gtc).await
     }
 
     pub async fn cancel(&self, order_id: &str) -> Result<serde_json::Value> {
@@ -825,9 +829,8 @@ impl ClobClient {
     pub fn get_api_creds(&self) -> Option<&ApiCreds> {
         self.creds.as_ref()
     }
-    
+
     pub fn set_api_creds(&mut self, creds: Option<ApiCreds>) {
         self.creds = creds;
     }
 }
-
