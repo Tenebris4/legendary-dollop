@@ -5,8 +5,9 @@ use crate::types::{CreateOrderOptions, MarketOrderArgs, OrderArgs, Eip712Order, 
 use alloy_primitives::{Address, U256};
 use std::collections::HashMap;
 use anyhow::Result;
-use alloy_sol_types::{Eip712Domain, SolStruct};
+use alloy_sol_types::{eip712_domain, Eip712Domain, SolStruct};
 use std::str::FromStr;
+use log::debug;
 
 const BUY: &str = "BUY";
 const SELL: &str = "SELL";
@@ -59,6 +60,7 @@ pub struct OrderBuilder {
     signer: PolySigner,
     sig_type: u8,
     funder: Address,
+    exchange_address: Address,
 }
 
 impl OrderBuilder {
@@ -69,10 +71,19 @@ impl OrderBuilder {
             signer.address()
         };
 
+        let contract_config = crate::config::get_contract_config(
+            signer.get_chain_id(),
+            false,
+        )
+        .expect("Contract config not found for chain ID");
+
+        let exchange_address = contract_config.exchange.parse().unwrap();
+
         Self {
             signer,
             sig_type: sig_type.unwrap_or(1), // default to email
             funder: funder_address,
+            exchange_address,
         }
     }
 
@@ -124,15 +135,10 @@ impl OrderBuilder {
             signature_type: self.sig_type,
         };
 
-        let exchange_address: Address = contract_config.exchange.parse()?;
-        let domain = Eip712Domain::new(
-            Some("Order".into()),
-            Some("1".into()),
-            Some(U256::from(self.signer.get_chain_id())),
-            Some(exchange_address),
-            None,
-        );
+        let domain = self.get_domain_seperator();
+
         let signature = self.signer.sign_typed_data::<Eip712Order>(&eip712_order.eip712_signing_hash(&domain)).await?;
+        debug!("Market Order Signature: {:?}", hex::encode(signature.as_bytes()));
 
         Ok(SignedOrder {
             order: eip712_order,
@@ -197,6 +203,8 @@ impl OrderBuilder {
             None,
         );
         let signature = self.signer.sign_typed_data::<Eip712Order>(&eip712_order.eip712_signing_hash(&domain)).await?;
+
+        debug!("Market Order Signature: {:?}", signature);
 
         Ok(SignedOrder {
             order: eip712_order,
@@ -294,6 +302,28 @@ impl OrderBuilder {
         let taker_amount = to_token_decimals(raw_taker_amt);
 
         (SELL.to_string(), maker_amount, taker_amount)
+    }
+
+    //    def _get_domain_separator(
+    //     self, chain_id: int, verifying_contract: str
+    // ) -> EIP712Struct:
+    //     return make_domain(
+    //         name="Polymarket CTF Exchange",
+    //         version="1",
+    //         chainId=str(chain_id),
+    //         verifyingContract=verifying_contract,
+    //     )
+    fn get_domain_seperator(&self) -> Eip712Domain {
+        eip712_domain! {
+            name: "Polymarket CTF Exchange".to_string(),
+            version: "1".to_string(),
+            chain_id: self.signer.get_chain_id(),
+            verifying_contract: self.exchange_address,
+        }
+    }
+
+    fn get_contact_address(&self) -> String {
+        self.exchange_address.to_checksum(None)
     }
 }
 

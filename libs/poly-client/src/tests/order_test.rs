@@ -16,7 +16,8 @@ async fn test_create_order() {
 
     let host = "https://clob.polymarket.com".to_string();
     let chain_id = Some(137);
-    let mut client = ClobClient::new(host, chain_id, Some(key), None, None, None);
+    let funder = "0x42b93051a475D399665D063F94713CAA3B231187";
+    let mut client = ClobClient::new(host, chain_id, Some(key), None, None, Some(funder));
 
     let creds = client.create_or_derive_api_key(0).await.expect("Expect getting creds");
     client.set_api_creds(Some(creds));

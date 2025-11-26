@@ -16,11 +16,12 @@ async fn test_create_and_post_order() {
     info!("The test has started!");
     // THIS IS A DUMMY PRIVATE KEY
     let key = env::var("PRIVATE_KEY").expect("PRIVATE_KEY must be set");
-    let token_id = "56606480957388905488783515430819601640929432353106353680720689974997213777138".to_string();
+    let token_id = "16419649354067298412736919830777830730026677464626899811394461690794060330642".to_string();
+    let funder = "0xF6205AEb0f169328525c112A240B6b0f778c75cD";
 
     let host = "https://clob.polymarket.com".to_string();
     let chain_id = Some(137);
-    let mut client = ClobClient::new(host, chain_id, Some(key), None, None, None);
+    let mut client = ClobClient::new(host, chain_id, Some(key), None, Some(1), Some(funder.to_string()));
     let creds = client.create_or_derive_api_key(0).await.expect("Expect getting creds");
     client.set_api_creds(Some(creds));
     debug!("API credentials set in client.: {:?}", client.get_api_creds());
@@ -37,7 +38,7 @@ async fn test_create_and_post_order() {
     };
 
     let options = PartialCreateOrderOptions {
-        tick_size: Some("0.01".to_string()),
+        tick_size: None,
         neg_risk: Some(false),
     };
 

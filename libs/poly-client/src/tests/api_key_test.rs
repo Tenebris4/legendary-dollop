@@ -12,7 +12,7 @@ async fn test_create_api_key() {
     let host = env::var("CLOB_API_URL").unwrap_or("https://clob.polymarket.com".to_string());
     let chain_id = Some(137);
     let funder = "0x0000000000000000000000000000000000000000".to_string();
-    let signature_type = 1;
+    let signature_type = 0;
 
     let mut client = ClobClient::new(host, chain_id, Some(private_key), None, Some(signature_type), Some(funder));
 

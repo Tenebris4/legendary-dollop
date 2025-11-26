@@ -204,7 +204,12 @@ impl ClobClient {
             token_id
         );
         let response: serde_json::Value = self.http_client.get(&url).send().await?.json().await?;
-        Ok(response["tick_size"].as_str().unwrap().to_string())
+        debug!("Tick size response: {:?}", response);
+        // 2025-11-26T14:44:25Z DEBUG poly_client::client] Tick size response: Object {"minimum_tick_size": Number(0.001)}
+        let tick_size = response["minimum_tick_size"]
+            .as_f64()
+            .ok_or_else(|| anyhow!("Failed to parse tick size"))?;
+        Ok(tick_size.to_string())
     }
 
     pub async fn get_neg_risk(&self, token_id: &str) -> Result<bool> {
@@ -239,11 +244,18 @@ impl ClobClient {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("OrderBuilder not initialized"))?;
         // This is a simplified version. The real implementation would resolve tick size and fee rate.
+        let tick_size_resolved = if let Some(opts) = &options {
+            if let Some(ts) = &opts.tick_size {
+                ts.clone()
+            } else {
+                self.get_tick_size(&order_args.token_id).await?
+            }
+        } else {
+            self.get_tick_size(&order_args.token_id).await?
+        };
+        
         let create_opts = crate::types::CreateOrderOptions {
-            tick_size: options
-                .as_ref()
-                .and_then(|o| o.tick_size.clone())
-                .unwrap_or_default(),
+            tick_size: tick_size_resolved,
             neg_risk: options.as_ref().and_then(|o| o.neg_risk).unwrap_or(false),
         };
 
@@ -323,6 +335,7 @@ impl ClobClient {
             body: Some(body.clone()),
         };
         let headers = crate::headers::create_level_2_headers(signer, creds, &request_args);
+        debug!("Headers for posting order: {:?}", headers);
         let url = format!("{}{}", self.host, crate::endpoints::POST_ORDER);
         crate::http_helpers::post(&self.http_client, &url, headers, Some(body)).await
     }
