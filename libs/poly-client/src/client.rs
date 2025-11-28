@@ -4,6 +4,7 @@ use crate::types::{ApiCreds, BalanceAllowanceParams, BookParams, DropNotificatio
 use anyhow::{Result, anyhow};
 use log::{debug, info, warn};
 use reqwest::Client;
+use crate::utils::prepend_zx;
 
 enum AuthLevel {
     L0,
@@ -30,18 +31,18 @@ fn signed_order_to_json_value(signed_order: SignedOrder, owner: String, order_ty
 
     serde_json::json!({
         "order": {
-            "salt": signed_order.order.salt.into_limbs()[0],
+            "salt": signed_order.order.salt.to::<u64>(),
             "maker": signed_order.order.maker.to_checksum(None),
             "signer": signed_order.order.signer.to_checksum(None),
             "taker": signed_order.order.taker.to_checksum(None),
-            "tokenId": signed_order.order.token_id.to_string(),
-            "makerAmount": signed_order.order.maker_amount.to_string(),
-            "takerAmount": signed_order.order.taker_amount.to_string(),
+            "tokenId": signed_order.order.tokenId.to_string(),
+            "makerAmount": signed_order.order.makerAmount.to_string(),
+            "takerAmount": signed_order.order.takerAmount.to_string(),
             "expiration": signed_order.order.expiration.to_string(),
             "nonce": signed_order.order.nonce.to_string(),
-            "feeRateBps": signed_order.order.fee_rate_bps.to_string(),
+            "feeRateBps": signed_order.order.feeRateBps.to_string(),
             "side": side_str,
-            "signatureType": signed_order.order.signature_type,
+            "signatureType": signed_order.order.signatureType,
             "signature": signed_order.signature,
         },
         "owner": owner,
@@ -254,32 +255,18 @@ impl ClobClient {
             self.get_tick_size(&order_args.token_id).await?
         };
         
+        let neg_risk = if let Some(opts) = &options {
+            opts.neg_risk.unwrap()
+        } else {
+            self.get_neg_risk(&order_args.token_id).await?
+        };
+
         let create_opts = crate::types::CreateOrderOptions {
             tick_size: tick_size_resolved,
-            neg_risk: options.as_ref().and_then(|o| o.neg_risk).unwrap_or(false),
+            neg_risk,
         };
 
         builder.create_order(order_args, create_opts).await
-    }
-
-    pub async fn create_market_order(
-        &self,
-        order_args: MarketOrderArgs,
-        options: Option<PartialCreateOrderOptions>,
-    ) -> Result<SignedOrder> {
-        let builder = self
-            .builder
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("OrderBuilder not initialized"))?;
-        // Simplified
-        let create_opts = crate::types::CreateOrderOptions {
-            tick_size: options
-                .as_ref()
-                .and_then(|o| o.tick_size.clone())
-                .unwrap_or_default(),
-            neg_risk: options.as_ref().and_then(|o| o.neg_risk).unwrap_or(false),
-        };
-        builder.create_market_order(order_args, create_opts).await
     }
 
     pub async fn post_orders(&self, args: Vec<PostOrdersArgs>, order_type: OrderType) -> Result<serde_json::Value> {

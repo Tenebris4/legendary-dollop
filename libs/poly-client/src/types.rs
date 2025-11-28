@@ -232,7 +232,7 @@ pub struct PostOrdersArgs {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SignedOrder {
     #[serde(flatten)]
-    pub order: Eip712Order,
+    pub order: Order,
     pub signature: String,
 }
 
@@ -242,8 +242,8 @@ pub struct OrderData {
     pub maker: Address,
     pub taker: Address,
     pub token_id: String,
-    pub maker_amount: String,
-    pub taker_amount: String,
+    pub maker_amount: u64,
+    pub taker_amount: u64,
     pub side: u8,
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero")]
@@ -261,19 +261,19 @@ pub struct OrderData {
 sol! {
     #[derive(Serialize, Deserialize, Debug)]
     #[serde(rename_all = "camelCase")]
-    struct Eip712Order {
+    struct Order {
         uint256 salt;
         address maker;
         address signer;
         address taker;
-        uint256 token_id;
-        uint256 maker_amount;
-        uint256 taker_amount;
-        uint256 nonce;
+        uint256 tokenId;
+        uint256 makerAmount;
+        uint256 takerAmount;
         uint256 expiration;
-        uint256 fee_rate_bps;
+        uint256 nonce;
+        uint256 feeRateBps;
         uint8 side;
-        uint8 signature_type;
+        uint8 signatureType;
     }
 }
 

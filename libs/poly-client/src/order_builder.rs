@@ -1,13 +1,15 @@
 use core::f64::math::round;
 use crate::rounding::{decimal_places, round_down, round_normal, round_up, to_token_decimals};
 use crate::signer::PolySigner;
-use crate::types::{CreateOrderOptions, MarketOrderArgs, OrderArgs, Eip712Order, SignedOrder};
+use crate::types::{CreateOrderOptions, MarketOrderArgs, OrderArgs, Order, SignedOrder, OrderData};
 use alloy_primitives::{Address, U256};
 use std::collections::HashMap;
+use std::hash::Hash;
 use anyhow::Result;
 use alloy_sol_types::{eip712_domain, Eip712Domain, SolStruct};
 use std::str::FromStr;
 use log::debug;
+use crate::utils::prepend_zx;
 
 const BUY: &str = "BUY";
 const SELL: &str = "SELL";
@@ -60,7 +62,6 @@ pub struct OrderBuilder {
     signer: PolySigner,
     sig_type: u8,
     funder: Address,
-    exchange_address: Address,
 }
 
 impl OrderBuilder {
@@ -73,17 +74,16 @@ impl OrderBuilder {
 
         let contract_config = crate::config::get_contract_config(
             signer.get_chain_id(),
-            false,
+            true,
         )
-        .expect("Contract config not found for chain ID");
+            .expect("Contract config not found for chain ID");
 
-        let exchange_address = contract_config.exchange.parse().unwrap();
+        debug!("Using exchange address: {:?}", contract_config);
 
         Self {
             signer,
             sig_type: sig_type.unwrap_or(1), // default to email
             funder: funder_address,
-            exchange_address,
         }
     }
 
@@ -115,101 +115,29 @@ impl OrderBuilder {
         let contract_config = crate::config::get_contract_config(
             self.signer.get_chain_id(),
             options.neg_risk,
-        )
-            .ok_or_else(|| anyhow::anyhow!("Contract config not found for chain ID"))?;
+        ).ok_or_else(|| anyhow::anyhow!("Contract config not found for chain ID"))?;
 
-        let salt = U256::from(rand::random::<u64>());
-
-        let eip712_order = Eip712Order {
-            salt,
+        let eip712_order = OrderData {
             maker: self.funder,
-            taker: order_args.taker,
-            token_id: U256::from_str(&order_args.token_id)?,
-            maker_amount: U256::from(maker_amount_u64),
-            taker_amount: U256::from(taker_amount_u64),
-            side: side_u8,
-            fee_rate_bps: U256::from(order_args.fee_rate_bps),
-            nonce: U256::from(order_args.nonce),
             signer: self.signer.address(),
-            expiration: U256::from(order_args.expiration),
+            taker: order_args.taker,
+            token_id: order_args.token_id,
+            maker_amount: maker_amount_u64,
+            taker_amount: taker_amount_u64,
+            expiration: order_args.expiration,
+            nonce: order_args.nonce,
+            fee_rate_bps: order_args.fee_rate_bps,
+            side: side_u8,
             signature_type: self.sig_type,
         };
 
-        let domain = self.get_domain_seperator();
-
-        let signature = self.signer.sign_typed_data::<Eip712Order>(&eip712_order.eip712_signing_hash(&domain)).await?;
-        debug!("Market Order Signature: {:?}", hex::encode(signature.as_bytes()));
-
-        Ok(SignedOrder {
-            order: eip712_order,
-            signature: hex::encode(signature.as_bytes()),
-        })
-    }
-
-    pub async fn create_market_order(
-        &self,
-        order_args: MarketOrderArgs,
-        options: CreateOrderOptions,
-    ) -> Result<SignedOrder> {
-        let rounding_config = get_rounding_config();
-        let round_config = rounding_config
-            .get(&options.tick_size)
-            .ok_or_else(|| anyhow::anyhow!("Invalid tick size"))?;
-
-        let (side_str, maker_amount_u64, taker_amount_u64) = self.get_market_order_amounts(
-            order_args.side.clone(),
-            order_args.amount,
-            order_args.price,
-            round_config,
-        );
-
-        let side_u8 = if side_str == crate::constants::BUY {
-            0
-        } else if side_str == crate::constants::SELL {
-            1
-        } else {
-            return Err(anyhow::anyhow!("Invalid side string: {}", side_str));
-        };
-
-        let contract_config = crate::config::get_contract_config(
+        let order_builder_utils = crate::utils::OrderBuiderUtils::new(
+            contract_config.exchange,
             self.signer.get_chain_id(),
-            options.neg_risk,
-        )
-            .ok_or_else(|| anyhow::anyhow!("Contract config not found for chain ID"))?;
-
-        let salt = U256::from(rand::random::<u64>());
-
-        let eip712_order = Eip712Order {
-            salt,
-            maker: self.funder,
-            taker: order_args.taker,
-            token_id: U256::from_str(&order_args.token_id)?,
-            maker_amount: U256::from(maker_amount_u64),
-            taker_amount: U256::from(taker_amount_u64),
-            side: side_u8,
-            fee_rate_bps: U256::from(order_args.fee_rate_bps),
-            nonce: U256::from(order_args.nonce),
-            signer: self.signer.address(),
-            expiration: Default::default(), // Market orders typically don't have an expiration
-            signature_type: self.sig_type,
-        };
-
-        let exchange_address: Address = contract_config.exchange.parse()?;
-        let domain = Eip712Domain::new(
-            Some("Order".into()),
-            Some("1".into()),
-            Some(U256::from(self.signer.get_chain_id())),
-            Some(exchange_address),
-            None,
+            self.signer.clone(),
         );
-        let signature = self.signer.sign_typed_data::<Eip712Order>(&eip712_order.eip712_signing_hash(&domain)).await?;
 
-        debug!("Market Order Signature: {:?}", signature);
-
-        Ok(SignedOrder {
-            order: eip712_order,
-            signature: hex::encode(signature.as_bytes()),
-        })
+        order_builder_utils.build_signed_order(eip712_order).await
     }
 
     fn get_order_amounts(
@@ -313,28 +241,8 @@ impl OrderBuilder {
     //         chainId=str(chain_id),
     //         verifyingContract=verifying_contract,
     //     )
-    fn get_domain_seperator(&self) -> Eip712Domain {
-        eip712_domain! {
-            name: "Polymarket CTF Exchange".to_string(),
-            version: "1".to_string(),
-            chain_id: self.signer.get_chain_id(),
-            verifying_contract: self.exchange_address,
-        }
-    }
 
-    fn get_contact_address(&self) -> String {
-        self.exchange_address.to_checksum(None)
-    }
+
 }
 
-pub fn generate_seed() -> U256 {
-    //     now = datetime.now().replace(tzinfo=timezone.utc).timestamp()
-    // return round(now * random())
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs_f64();
-    let random_value: f64 = rand::random();
 
-    U256::from(round(now * random_value))
-}

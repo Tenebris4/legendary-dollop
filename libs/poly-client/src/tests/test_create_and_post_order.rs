@@ -39,7 +39,7 @@ async fn test_create_and_post_order() {
 
     let options = PartialCreateOrderOptions {
         tick_size: None,
-        neg_risk: Some(false),
+        neg_risk: Some(true),
     };
 
     let result = client.create_and_post_order(order_args, Some(options)).await;
