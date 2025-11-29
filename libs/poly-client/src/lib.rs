@@ -1,3 +1,6 @@
+#![feature(core_float_math)]
+extern crate core;
+
 pub mod client;
 pub mod config;
 pub mod constants;
@@ -8,6 +11,7 @@ pub mod types;
 pub mod headers;
 pub mod http_helpers;
 pub mod rounding;
+pub mod utils;
 pub use client::ClobClient;
 pub use types::{
     ApiCreds, BalanceAllowanceParams, BookParams, CreateOrderOptions, DropNotificationParams,

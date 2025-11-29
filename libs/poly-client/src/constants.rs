@@ -11,7 +11,8 @@ Be sure to store them safely!
 
 pub const L1_AUTH_UNAVAILABLE: &str = "A private key is needed to interact with this endpoint!";
 pub const L2_AUTH_UNAVAILABLE: &str = "API Credentials are needed to interact with this endpoint!";
-pub const BUILDER_AUTH_UNAVAILABLE: &str = "Builder API Credentials needed to interact with this endpoint!";
+pub const BUILDER_AUTH_UNAVAILABLE: &str =
+    "Builder API Credentials needed to interact with this endpoint!";
 
 pub const ZERO_ADDRESS: Address = Address::ZERO;
 

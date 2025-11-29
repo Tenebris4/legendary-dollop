@@ -6,8 +6,14 @@ use alloy_sol_types::sol;
 #[serde(rename_all = "camelCase")]
 pub struct ApiCreds {
     pub api_key: String,
-    pub api_secret: String,
-    pub api_passphrase: String,
+    pub secret: String,
+    pub passphrase: String,
+}
+
+impl ApiCreds {
+    pub fn get_api_key(&self) -> String {
+        self.api_key.clone()
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -63,8 +69,8 @@ pub struct MarketOrderArgs {
     pub token_id: String,
     pub amount: f64,
     pub side: String,
-    #[serde(default)]
-    pub price: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<f64>,
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero")]
     pub fee_rate_bps: u64,
@@ -225,7 +231,8 @@ pub struct PostOrdersArgs {
 // This is a placeholder for py_order_utils.model.SignedOrder
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SignedOrder {
-    pub order: Eip712Order,
+    #[serde(flatten)]
+    pub order: Order,
     pub signature: String,
 }
 
@@ -235,8 +242,8 @@ pub struct OrderData {
     pub maker: Address,
     pub taker: Address,
     pub token_id: String,
-    pub maker_amount: String,
-    pub taker_amount: String,
+    pub maker_amount: u64,
+    pub taker_amount: u64,
     pub side: u8,
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero")]
@@ -254,19 +261,19 @@ pub struct OrderData {
 sol! {
     #[derive(Serialize, Deserialize, Debug)]
     #[serde(rename_all = "camelCase")]
-    struct Eip712Order {
+    struct Order {
         uint256 salt;
         address maker;
-        address taker;
-        uint256 token_id;
-        uint256 maker_amount;
-        uint256 taker_amount;
-        uint8 side;
-        uint256 fee_rate_bps;
-        uint256 nonce;
         address signer;
+        address taker;
+        uint256 tokenId;
+        uint256 makerAmount;
+        uint256 takerAmount;
         uint256 expiration;
-        uint8 signature_type;
+        uint256 nonce;
+        uint256 feeRateBps;
+        uint8 side;
+        uint8 signatureType;
     }
 }
 

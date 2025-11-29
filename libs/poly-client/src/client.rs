@@ -2,11 +2,11 @@ use crate::order_builder::OrderBuilder;
 use crate::signer::PolySigner;
 use crate::types::{
     ApiCreds, BalanceAllowanceParams, BookParams, DropNotificationParams, MarketOrderArgs,
-    OpenOrderParams, OrderArgs, OrderBookSummary, OrderScoringParams, OrdersScoringParams,
-    PartialCreateOrderOptions, PostOrdersArgs, SignedOrder, TradeParams,
+    OpenOrderParams, OrderArgs, OrderBookSummary, OrderScoringParams, OrderType,
+    OrdersScoringParams, PartialCreateOrderOptions, PostOrdersArgs, SignedOrder, TradeParams,
 };
-use anyhow::Result;
-use log::info;
+use anyhow::{Result, anyhow};
+use log::{debug, info, warn};
 use reqwest::Client;
 
 enum AuthLevel {
@@ -25,7 +25,11 @@ pub struct ClobClient {
     http_client: Client,
 }
 
-fn signed_order_to_json_value(signed_order: SignedOrder) -> serde_json::Value {
+fn signed_order_to_json_value(
+    signed_order: SignedOrder,
+    owner: String,
+    order_type: String,
+) -> serde_json::Value {
     let side_str = if signed_order.order.side == 0 {
         "BUY".to_string()
     } else {
@@ -34,20 +38,22 @@ fn signed_order_to_json_value(signed_order: SignedOrder) -> serde_json::Value {
 
     serde_json::json!({
         "order": {
-            "salt": signed_order.order.salt.to_string(),
+            "salt": signed_order.order.salt.to::<u64>(),
             "maker": signed_order.order.maker.to_checksum(None),
             "signer": signed_order.order.signer.to_checksum(None),
             "taker": signed_order.order.taker.to_checksum(None),
-            "tokenId": signed_order.order.token_id.to_string(),
-            "makerAmount": signed_order.order.maker_amount.to_string(),
-            "takerAmount": signed_order.order.taker_amount.to_string(),
+            "tokenId": signed_order.order.tokenId.to_string(),
+            "makerAmount": signed_order.order.makerAmount.to_string(),
+            "takerAmount": signed_order.order.takerAmount.to_string(),
             "expiration": signed_order.order.expiration.to_string(),
             "nonce": signed_order.order.nonce.to_string(),
-            "feeRateBps": signed_order.order.fee_rate_bps.to_string(),
+            "feeRateBps": signed_order.order.feeRateBps.to_string(),
             "side": side_str,
-            "signatureType": signed_order.order.signature_type,
+            "signatureType": signed_order.order.signatureType,
+            "signature": signed_order.signature,
         },
-        "signature": signed_order.signature,
+        "owner": owner,
+        "orderType": order_type,
     })
 }
 
@@ -206,7 +212,12 @@ impl ClobClient {
             token_id
         );
         let response: serde_json::Value = self.http_client.get(&url).send().await?.json().await?;
-        Ok(response["tick_size"].as_str().unwrap().to_string())
+        debug!("Tick size response: {:?}", response);
+        // 2025-11-26T14:44:25Z DEBUG poly_client::client] Tick size response: Object {"minimum_tick_size": Number(0.001)}
+        let tick_size = response["minimum_tick_size"]
+            .as_f64()
+            .ok_or_else(|| anyhow!("Failed to parse tick size"))?;
+        Ok(tick_size.to_string())
     }
 
     pub async fn get_neg_risk(&self, token_id: &str) -> Result<bool> {
@@ -233,58 +244,157 @@ impl ClobClient {
 
     pub async fn create_order(
         &self,
-        order_args: OrderArgs,
+        mut order_args: OrderArgs,
         options: Option<PartialCreateOrderOptions>,
     ) -> Result<SignedOrder> {
+        info!("Creating order with args: {:?}", order_args);
         let builder = self
             .builder
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("OrderBuilder not initialized"))?;
-        // This is a simplified version. The real implementation would resolve tick size and fee rate.
-        let create_opts = crate::types::CreateOrderOptions {
-            tick_size: options
-                .as_ref()
-                .and_then(|o| o.tick_size.clone())
-                .unwrap_or_default(),
-            neg_risk: options.as_ref().and_then(|o| o.neg_risk).unwrap_or(false),
+
+        // Resolve tick size
+        let tick_size_resolved = if let Some(opts) = &options {
+            if let Some(ts) = &opts.tick_size {
+                ts.clone()
+            } else {
+                self.get_tick_size(&order_args.token_id).await?
+            }
+        } else {
+            self.get_tick_size(&order_args.token_id).await?
         };
+
+        // Validate price
+        let tick_size_f64: f64 = tick_size_resolved
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid tick size format"))?;
+        if order_args.price < tick_size_f64 || order_args.price > (1.0 - tick_size_f64) {
+            return Err(anyhow::anyhow!(
+                "Invalid price ({}), must be between {} and {}",
+                order_args.price,
+                tick_size_f64,
+                1.0 - tick_size_f64
+            ));
+        }
+
+        // Resolve neg_risk
+        let neg_risk = if let Some(opts) = &options {
+            opts.neg_risk.unwrap_or_else(|| false)
+        } else {
+            self.get_neg_risk(&order_args.token_id).await?
+        };
+
+        // Resolve fee rate
+        let fee_rate_bps = self.get_fee_rate_bps(&order_args.token_id).await?;
+        if order_args.fee_rate_bps > 0 && order_args.fee_rate_bps != fee_rate_bps {
+            return Err(anyhow::anyhow!(
+                "Invalid user provided fee rate: ({}), fee rate for the market must be {}",
+                order_args.fee_rate_bps,
+                fee_rate_bps
+            ));
+        }
+        order_args.fee_rate_bps = fee_rate_bps;
+
+        let create_opts = crate::types::CreateOrderOptions {
+            tick_size: tick_size_resolved,
+            neg_risk,
+        };
+
         builder.create_order(order_args, create_opts).await
     }
 
     pub async fn create_market_order(
         &self,
-        order_args: MarketOrderArgs,
+        mut order_args: MarketOrderArgs,
         options: Option<PartialCreateOrderOptions>,
     ) -> Result<SignedOrder> {
+        info!("Creating market order with args: {:?}", order_args);
         let builder = self
             .builder
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("OrderBuilder not initialized"))?;
-        // Simplified
-        let create_opts = crate::types::CreateOrderOptions {
-            tick_size: options
-                .as_ref()
-                .and_then(|o| o.tick_size.clone())
-                .unwrap_or_default(),
-            neg_risk: options.as_ref().and_then(|o| o.neg_risk).unwrap_or(false),
+
+        // Resolve tick size
+        let tick_size_resolved = if let Some(opts) = &options {
+            if let Some(ts) = &opts.tick_size {
+                ts.clone()
+            } else {
+                self.get_tick_size(&order_args.token_id).await?
+            }
+        } else {
+            self.get_tick_size(&order_args.token_id).await?
         };
+
+        // Auto-calculate price if not provided or invalid
+        if order_args.price.is_none() || order_args.price.unwrap_or(0.0) <= 0.0 {
+            let calculated_price = self
+                .calculate_market_price(&order_args.token_id, &order_args.side, order_args.amount)
+                .await?;
+            order_args.price = Some(calculated_price);
+        }
+
+        let price = order_args.price.unwrap();
+
+        // Validate price
+        let tick_size_f64: f64 = tick_size_resolved
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid tick size format"))?;
+        if price < tick_size_f64 || price > (1.0 - tick_size_f64) {
+            return Err(anyhow::anyhow!(
+                "Invalid price ({}), must be between {} and {}",
+                price,
+                tick_size_f64,
+                1.0 - tick_size_f64
+            ));
+        }
+
+        // Resolve neg_risk
+        let neg_risk = if let Some(opts) = &options {
+            opts.neg_risk.unwrap_or_else(|| false)
+        } else {
+            self.get_neg_risk(&order_args.token_id).await?
+        };
+
+        // Resolve fee rate
+        let fee_rate_bps = self.get_fee_rate_bps(&order_args.token_id).await?;
+        if order_args.fee_rate_bps > 0 && order_args.fee_rate_bps != fee_rate_bps {
+            return Err(anyhow::anyhow!(
+                "Invalid user provided fee rate: ({}), fee rate for the market must be {}",
+                order_args.fee_rate_bps,
+                fee_rate_bps
+            ));
+        }
+        order_args.fee_rate_bps = fee_rate_bps;
+
+        let create_opts = crate::types::CreateOrderOptions {
+            tick_size: tick_size_resolved,
+            neg_risk,
+        };
+
         builder.create_market_order(order_args, create_opts).await
     }
 
-    pub async fn post_orders(&self, args: Vec<PostOrdersArgs>) -> Result<serde_json::Value> {
+    pub async fn post_orders(
+        &self,
+        args: Vec<PostOrdersArgs>,
+        order_type: OrderType,
+    ) -> Result<serde_json::Value> {
         let signer = self
             .signer
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
         let creds = self
-            .creds
-            .as_ref()
+            .get_api_creds()
             .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
 
         let orders_json: Vec<serde_json::Value> = args
             .into_iter()
             .map(|arg| {
-                let mut order_val = signed_order_to_json_value(arg.order);
+                let mut order_val = signed_order_to_json_value(
+                    arg.order,
+                    creds.get_api_key(),
+                    serde_plain::to_string(&order_type).unwrap(),
+                );
                 if let Some(order_type) = arg.order_type {
                     order_val["orderType"] = serde_json::to_value(order_type).unwrap();
                 }
@@ -303,24 +413,36 @@ impl ClobClient {
         crate::http_helpers::post(&self.http_client, &url, headers, Some(body)).await
     }
 
-    pub async fn post_order(&self, order: SignedOrder) -> Result<serde_json::Value> {
+    pub async fn post_order(
+        &self,
+        order: SignedOrder,
+        order_type: OrderType,
+    ) -> Result<serde_json::Value> {
         let signer = self
             .signer
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
+
         let creds = self
             .creds
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
 
-        let order_json = signed_order_to_json_value(order);
+        let order_json = signed_order_to_json_value(
+            order,
+            creds.get_api_key(),
+            serde_plain::to_string(&order_type).unwrap(),
+        );
         let body = serde_json::to_string(&order_json)?;
+
+        info!("Posting order with body: {}", body);
         let request_args = crate::types::RequestArgs {
             method: "POST".to_string(),
             request_path: crate::endpoints::POST_ORDER.to_string(),
             body: Some(body.clone()),
         };
         let headers = crate::headers::create_level_2_headers(signer, creds, &request_args);
+        debug!("Headers for posting order: {:?}", headers);
         let url = format!("{}{}", self.host, crate::endpoints::POST_ORDER);
         crate::http_helpers::post(&self.http_client, &url, headers, Some(body)).await
     }
@@ -331,7 +453,9 @@ impl ClobClient {
         options: Option<PartialCreateOrderOptions>,
     ) -> Result<serde_json::Value> {
         let order = self.create_order(order_args, options).await?;
-        self.post_order(order).await
+        info!("Created order: {}", serde_json::to_string(&order).unwrap());
+
+        self.post_order(order, OrderType::Gtc).await
     }
 
     pub async fn cancel(&self, order_id: &str) -> Result<serde_json::Value> {
@@ -776,7 +900,7 @@ impl ClobClient {
         Ok(response["price"].as_f64().unwrap())
     }
 
-    pub async fn create_api_key(&mut self, nonce: u64) -> Result<()> {
+    pub async fn create_api_key(&mut self, nonce: u64) -> Result<ApiCreds> {
         let signer = self
             .signer
             .as_ref()
@@ -786,14 +910,11 @@ impl ClobClient {
         let creds: ApiCreds =
             crate::http_helpers::post(&self.http_client, &endpoint, headers, None).await?;
 
-        self.creds = Some(creds);
-
         info!("Got creds: {:?}", self.creds);
-
-        Ok(())
+        Ok(creds)
     }
 
-    pub async fn derive_api_key(&mut self, nonce: u64) -> Result<()> {
+    pub async fn derive_api_key(&mut self, nonce: u64) -> Result<ApiCreds> {
         let signer = self
             .signer
             .as_ref()
@@ -803,18 +924,33 @@ impl ClobClient {
         let creds: ApiCreds =
             crate::http_helpers::get(&self.http_client, &endpoint, headers).await?;
 
-        self.creds = Some(creds);
-
         info!("Got creds: {:?}", self.creds);
 
-        Ok(())
+        Ok(creds)
     }
-    pub async fn create_or_derive_api_key(&mut self, _nonce: u64) -> Result<()> {
-        Ok(())
+    pub async fn create_or_derive_api_key(&mut self, _nonce: u64) -> Result<ApiCreds> {
+        match self.create_api_key(_nonce).await {
+            Ok(keys) => {
+                info!("Successfully created api key: {:?}", keys);
+                return Ok(keys);
+            }
+            Err(_e) => {
+                warn!("Could not create api key, already creating, trying to derive");
+            }
+        }
+
+        let keys = self.derive_api_key(_nonce).await?;
+
+        info!("Succesfully derived keys: {:?}", keys);
+
+        Ok(keys)
     }
 
     pub fn get_api_creds(&self) -> Option<&ApiCreds> {
         self.creds.as_ref()
     }
-}
 
+    pub fn set_api_creds(&mut self, creds: Option<ApiCreds>) {
+        self.creds = creds;
+    }
+}
