@@ -1,15 +1,10 @@
-use core::f64::math::round;
 use crate::rounding::{decimal_places, round_down, round_normal, round_up, to_token_decimals};
 use crate::signer::PolySigner;
-use crate::types::{CreateOrderOptions, MarketOrderArgs, OrderArgs, Order, SignedOrder, OrderData};
-use alloy_primitives::{Address, U256};
+use crate::types::{CreateOrderOptions, MarketOrderArgs, OrderArgs, SignedOrder, OrderData};
+use alloy_primitives::Address;
 use std::collections::HashMap;
-use std::hash::Hash;
 use anyhow::Result;
-use alloy_sol_types::{eip712_domain, Eip712Domain, SolStruct};
-use std::str::FromStr;
 use log::debug;
-use crate::utils::prepend_zx;
 
 const BUY: &str = "BUY";
 const SELL: &str = "SELL";
@@ -125,6 +120,59 @@ impl OrderBuilder {
             maker_amount: maker_amount_u64,
             taker_amount: taker_amount_u64,
             expiration: order_args.expiration,
+            nonce: order_args.nonce,
+            fee_rate_bps: order_args.fee_rate_bps,
+            side: side_u8,
+            signature_type: self.sig_type,
+        };
+
+        let order_builder_utils = crate::utils::OrderBuiderUtils::new(
+            contract_config.exchange,
+            self.signer.get_chain_id(),
+            self.signer.clone(),
+        );
+
+        order_builder_utils.build_signed_order(eip712_order).await
+    }
+
+    pub async fn create_market_order(
+        &self,
+        order_args: MarketOrderArgs,
+        options: CreateOrderOptions,
+    ) -> Result<SignedOrder> {
+        let rounding_config = get_rounding_config();
+        let round_config = rounding_config
+            .get(&options.tick_size)
+            .ok_or_else(|| anyhow::anyhow!("Invalid tick size"))?;
+
+        let (side_str, maker_amount_u64, taker_amount_u64) = self.get_market_order_amounts(
+            order_args.side.clone(),
+            order_args.amount,
+            order_args.price.expect("Price must be set at this point"),
+            round_config,
+        );
+
+        let side_u8 = if side_str == crate::constants::BUY {
+            0
+        } else if side_str == crate::constants::SELL {
+            1
+        } else {
+            return Err(anyhow::anyhow!("Invalid side string: {}", side_str));
+        };
+
+        let contract_config = crate::config::get_contract_config(
+            self.signer.get_chain_id(),
+            options.neg_risk,
+        ).ok_or_else(|| anyhow::anyhow!("Contract config not found for chain ID"))?;
+
+        let eip712_order = OrderData {
+            maker: self.funder,
+            signer: self.signer.address(),
+            taker: order_args.taker,
+            token_id: order_args.token_id,
+            maker_amount: maker_amount_u64,
+            taker_amount: taker_amount_u64,
+            expiration: 0, // Market orders don't expire
             nonce: order_args.nonce,
             fee_rate_bps: order_args.fee_rate_bps,
             side: side_u8,

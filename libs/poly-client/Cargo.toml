@@ -28,3 +28,4 @@ serde_plain = "1.0.2"
 [dev-dependencies]
 env_logger = "0.10"
 dotenvy = "0.15"
+clap = { version = "4.5.53", features = ["derive"] }

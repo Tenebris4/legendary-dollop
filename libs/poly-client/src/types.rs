@@ -69,8 +69,8 @@ pub struct MarketOrderArgs {
     pub token_id: String,
     pub amount: f64,
     pub side: String,
-    #[serde(default)]
-    pub price: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<f64>,
     #[serde(default)]
     #[serde(skip_serializing_if = "is_zero")]
     pub fee_rate_bps: u64,
