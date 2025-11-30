@@ -1,11 +1,9 @@
-use core::f64::math::round;
 use alloy_primitives::{Address, U256};
 use std::str::FromStr;
 use alloy_sol_types::{eip712_domain, Eip712Domain};
 use alloy_sol_types::SolStruct;
 use crate::types::{Order, OrderData, SignedOrder};
 use log::debug;
-use crate::config::get_contract_config;
 use crate::signer::PolySigner;
 
 pub struct OrderBuiderUtils {
@@ -88,5 +86,5 @@ pub fn generate_seed() -> U256 {
         .as_secs_f64();
     let random_value: f64 = rand::random();
 
-    U256::from(round(now * random_value))
+    U256::from((now * random_value).round())
 }
