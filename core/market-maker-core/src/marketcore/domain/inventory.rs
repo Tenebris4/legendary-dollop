@@ -1,7 +1,5 @@
-use crate::marketcore::domain::order::Order;
+use crate::marketcore::domain::trade::Trade;
 
-// what we currently have i.e filled orders
-pub struct Inventory {
-    // transaction history
-    filled_orders: Vec<Order>,
+pub struct Invetory {
+    trades: Vec<Trade>,
 }

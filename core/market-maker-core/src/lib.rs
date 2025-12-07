@@ -8,10 +8,13 @@ extern crate core;
 pub mod marketcore {
     pub mod domain {
         pub mod band_config;
+        pub mod config;
+        pub mod constants;
         pub mod order;
         pub mod orderbook;
         pub mod inventory;
-        pub mod market_maker;
+        pub mod trade;
+        pub mod trading_logic;
     }
     pub mod service {
         pub mod market_maker_service;
