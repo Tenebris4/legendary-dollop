@@ -1,13 +1,12 @@
 use crate::order_builder::OrderBuilder;
 use crate::signer::PolySigner;
-use crate::types::{
-    ApiCreds, BalanceAllowanceParams, BookParams, DropNotificationParams, MarketOrderArgs,
-    OpenOrderParams, OrderArgs, OrderBookSummary, OrderScoringParams, OrderType,
-    OrdersScoringParams, PartialCreateOrderOptions, PostOrdersArgs, SignedOrder, TradeParams,
-};
+use crate::types::{ApiCreds, BalanceAllowanceParams, BookParams, DropNotificationParams, MarketOrderArgs, OpenOrderParams, OrderArgs, OrderBookSummary, OrderScoringParams, OrderType, OrdersScoringParams, PartialCreateOrderOptions, PostOrdersArgs, RequestArgs, SignedOrder, TradeParams};
 use anyhow::{Result, anyhow};
 use log::{debug, info, warn};
 use reqwest::Client;
+use crate::constants::END_CURSOR;
+use crate::headers::create_level_2_headers;
+use crate::http_helpers::add_query_trade_params;
 
 enum AuthLevel {
     L0,
@@ -634,14 +633,58 @@ impl ClobClient {
         &self,
         params: TradeParams,
         next_cursor: Option<String>,
-    ) -> Result<serde_json::Value> {
-        let mut query = serde_json::to_string(&params)?;
-        if let Some(cursor) = next_cursor {
-            query.push_str(&format!("&next_cursor={}", cursor));
+    ) -> Result<Vec<serde_json::Value>> {
+        let creds = self
+            .creds
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
+
+        let signer = self
+            .signer
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!(crate::constants::L2_AUTH_UNAVAILABLE))?;
+
+        let request_args = RequestArgs {
+            method: "GET".to_string(),
+            request_path: crate::endpoints::TRADES.to_string(),
+            body: None,
+        };
+
+        let headers = create_level_2_headers(signer, creds, &request_args);
+
+        let mut next_cursor =  next_cursor.unwrap_or("MA==".to_string());
+
+        let mut url: String;
+        
+        let mut results = vec![];
+        while next_cursor != END_CURSOR {
+            url = add_query_trade_params(
+                format!("{}{}", self.host, crate::endpoints::TRADES),
+                Some(params.clone()),
+                Some(&next_cursor),
+            );
+            let response = self
+                .http_client
+                .get(&url)
+                .headers(reqwest::header::HeaderMap::from_iter(
+                    headers
+                        .iter()
+                        .map(|(k, v)| (k.parse().unwrap(), v.parse().unwrap())),
+                ))
+                .send()
+                .await?
+                .json::<serde_json::Value>()
+                .await?;
+            
+            next_cursor = response["next_cursor"]
+                .as_str()
+                .unwrap_or(END_CURSOR)
+                .to_string();
+            
+            results.push(response);
         }
-        let url = format!("{}{}?{}", self.host, crate::endpoints::TRADES, query);
-        let response: serde_json::Value = self.http_client.get(&url).send().await?.json().await?;
-        Ok(response)
+        
+        Ok(results)
     }
 
     pub async fn get_last_trade_price(&self, token_id: &str) -> Result<serde_json::Value> {

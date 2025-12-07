@@ -2,6 +2,7 @@ use anyhow::Result;
 use log::info;
 use reqwest::{Client, Response};
 use serde::de::DeserializeOwned;
+use crate::TradeParams;
 
 pub async fn get<T: DeserializeOwned>(client: &Client, url: &str, headers: Vec<(String, String)>) -> Result<T> {
     let mut request_builder = client.get(url);
@@ -57,4 +58,50 @@ async fn handle_response<T: DeserializeOwned>(response: Response) -> Result<T> {
     } else {
         Err(anyhow::anyhow!("API Error: {}", response_text))
     }
+}
+
+pub fn add_query_trade_params(base_url: String, params: Option<TradeParams>, next_cursor: Option<&str>) -> String {
+    let mut url = base_url.to_string();
+
+    if let Some(p) = params {
+        url += "?";
+        if let Some(trade_type) = p.market {
+            build_query_params(&mut url, "market".to_string(), trade_type);
+        }
+        if let Some(marketplace) = p.asset_id {
+            build_query_params(&mut url, "asset_id".to_string(), marketplace);
+        }
+        if let Some(limit) = p.after {
+            build_query_params(&mut url, "after".to_string(), limit.to_string());
+        }
+        if let Some(limit) = p.before {
+            build_query_params(&mut url, "before".to_string(), limit.to_string());
+        }
+        if let Some(maker) = p.maker_address {
+            build_query_params(&mut url, "maker".to_string(), maker.to_string());
+        }
+        if let Some(id) = p.id {
+            build_query_params(&mut url, "id".to_string(), id.to_string());
+        }
+        if let Some(next_cursor) = next_cursor {
+            build_query_params(&mut url, "next_cursor".to_string(), next_cursor.to_string());
+        } else {
+            build_query_params(&mut url, "next_cursor".to_string(), "MA==".to_string());
+        }
+    }
+
+    url
+}
+
+pub fn build_query_params(url: &mut String, params: String, value: String) -> String{
+    let last = url[url.len() - 1..].to_string();
+    let url_with_params : String;
+
+    if last == "?" {
+        url_with_params = format!("{}{}={}", url, params, value);
+    } else {
+        url_with_params = format!("{}&{}={}", url, params, value);
+    }
+
+    url_with_params
 }
