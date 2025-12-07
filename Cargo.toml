@@ -8,3 +8,6 @@ members = [
     "libs/logger",
     "libs/poly-client",
 ]
+
+[workspace.dependencies]
+rust_decimal = { version = "1.36",  features = ["dec2flt"] }  # or your preferred version
