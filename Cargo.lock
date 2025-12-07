@@ -1761,6 +1761,7 @@ dependencies = [
  "log",
  "rust_decimal",
  "rust_decimal_macros",
+ "rust_decimal",
  "serde",
 ]
 
