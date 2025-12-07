@@ -1,8 +1,8 @@
-use alloy_signer_local::{LocalSigner, PrivateKeySigner};
+use alloy_primitives::{Address, B256, Signature};
 use alloy_signer::Signer;
-use alloy_sol_types::SolStruct;
-use alloy_primitives::{Signature, Address, B256};
 use alloy_signer::k256::ecdsa::SigningKey;
+use alloy_signer_local::{LocalSigner, PrivateKeySigner};
+use alloy_sol_types::SolStruct;
 
 #[derive(Clone)]
 pub struct PolySigner {
@@ -11,7 +11,10 @@ pub struct PolySigner {
 
 impl PolySigner {
     pub fn new(private_key: &str, chain_id: u64) -> Self {
-        let wallet: PrivateKeySigner = private_key.parse::<LocalSigner<SigningKey>>().unwrap().with_chain_id(Some(chain_id));
+        let wallet: PrivateKeySigner = private_key
+            .parse::<LocalSigner<SigningKey>>()
+            .unwrap()
+            .with_chain_id(Some(chain_id));
         Self { wallet }
     }
 
