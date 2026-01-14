@@ -1,28 +1,41 @@
 use fastnum::UD256;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use serde::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum OrderStatus {
-    Matched, //	Order placed and matched with an existing resting order:
-    // Your order price crossed the spread
-    // (e.g., you offered to buy at 50¢ and someone was already selling at 50¢).
-    // The trade happened instantly. You now own the shares (or have sold them).
-    Live, // Order placed and resting on the book.
+    Filled, // Order completely filled, no remaining size
+    PartiallyFilled, // Order partially filled, some remaining size
+    Open, // Order placed and resting on the book.
     // Your order was successfully added to the Order Book but did not match with anyone yet.
     // It is now "resting" there, waiting for another trader to come along and take your offer.
     // You are now a "Maker" providing liquidity.
     Cancelled, // Order cancelled
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum OrderSide {
     Buy,
     Sell,
 }
 
-// current limit orders
-pub struct OrderBook<'a> {
-    pub bids: BinaryHeap<&'a mut Order>,
-    pub asks: BinaryHeap<&'a mut Order>,
-    pub order_map: HashMap<String, Order>,
+// bids and asks, trades of orderbook, only include price, size
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Trade {
+    pub price: UD256,
+    pub size: UD256,
+}
+
+// current limit orders from polymarket
+// need to be able to quickly grab the best bid and best ask, quick match to incoming orders
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct LimitOrderBook {
+    pub bids: Vec<Trade>,
+    pub asks: Vec<Trade>,
+    pub timestamp: u64,
+    pub token_id: String,
+    pub order_side: OrderSide,
 }
 
 // If side = BUY
@@ -35,15 +48,33 @@ pub struct OrderBook<'a> {
 // makerAmount: The number of Outcome Tokens (tokenId) the Maker is selling.
 // takerAmount: The amount of Collateral/Currency (e.g., USDC) the Maker expects to receive in exchange.
 
-pub struct Order {
-    pub order_id: String,
-    pub token_id: String, // token id of yes outcome token or of no outcome token
-    pub order_status: OrderStatus,
-    pub order_side: OrderSide,
-    pub side: OrderSide,
-    pub price: UD256,
-    pub size: UD256,
+
+// manages our limit orders
+pub struct CoreOrderBook {
+    pub current_orders:  Vec<Order>, // order_id -> Order
 }
 
-// current filled orders
-pub struct Inventory {}
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Order {
+    pub order_id: String,
+    pub price: UD256,
+    pub size: UD256,
+    pub maker: String,
+    pub taker: String,
+    pub min_size: Option<u32>,
+    pub tick_size: Option<f64>,
+    pub last_trade_price: Option<UD256>,
+    pub side: OrderSide,
+    pub status: OrderStatus,
+}
+
+// current orders, for selling, current token holdings
+pub struct Inventory {
+    pub tokens: HashMap<String, TokenInfo>, // amount of current tokens
+}
+
+pub struct TokenInfo {
+    pub token_id: String,
+    pub side: OrderSide,
+    pub size: UD256,
+}
