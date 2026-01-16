@@ -56,6 +56,7 @@ impl MarketMakerStrategy {
             market_maker_config,
             last_rebalance_price: None,
             position: 0.0,
+            fund: 0.0,
         }
     }
 
@@ -113,7 +114,7 @@ impl MarketMakerStrategy {
             Err(_) => return self.orderbook.get_current_orders(),
         };
         let mut inband_orders: Vec<&Order> = self
-            .get_inband_orders(Ok(target_price))
+            .get_inband_orders(target_price)
             .into_iter()
             .collect();
 
