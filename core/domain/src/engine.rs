@@ -1,10 +1,11 @@
-use ftlog::{info, log, logger};
 use crate::clients::ClobClient;
 use crate::errors::EngineError;
 use crate::strategy::Strategy;
 
+const TOKEN_ID: &str = "123";
+
 pub trait Engine {
-    fn execute(&self, strategy: &impl Strategy) -> Result<(), EngineError>;
+    fn on_tick(&self, strategy: &impl Strategy) -> Result<(), EngineError>;
 }
 
 pub struct MarketMakerEngine<C: ClobClient> {
@@ -19,11 +20,12 @@ impl<C: ClobClient> MarketMakerEngine<C> {
 }
 
 impl<C: ClobClient> Engine for MarketMakerEngine<C> {
-    fn execute(&self, strategy: &impl Strategy) -> Result<(), EngineError> {
+    fn on_tick(&self, strategy: &impl Strategy) -> Result<(), EngineError> {
         // Implementation of the market-making engine execution logic
         // This is a placeholder for the actual logic
         loop {
-            strategy.execute_strategy().expect("TODO: panic message");
+            let live_order_book = self.clob_client.get_live_orderbook(TOKEN_ID)?;
+            strategy.execute_strategy(live_order_book).expect("TODO: panic message");
         }
     }
 }

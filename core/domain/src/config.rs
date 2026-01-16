@@ -1,15 +1,14 @@
-
-pub const MIN_SIZE: f64 = 0.0001;
+pub const MIN_SIZE: f64 = 100.0;
 pub const MAX_DECIMALS: i32 = 6;
 pub const MIN_TICK: f64 = 0.001;
 
 pub struct BandConfig {
-    min_margin: f64,
-    avg_margin: f64,
-    max_margin: f64,
-    min_amount: f64,
-    avg_amount: f64,
-    max_amount: f64,
+    pub min_margin: f64,
+    pub avg_margin: f64,
+    pub max_margin: f64,
+    pub min_amount: f64,
+    pub avg_amount: f64,
+    pub max_amount: f64,
 }
 
 impl BandConfig {
@@ -54,11 +53,16 @@ impl BandConfig {
     }
 }
 
+pub enum PriceMethod {
+    MidPrice,
+    MicroPrice,
+}
+
 pub struct MarketMakerConfig {
-    band_config: BandConfig,
-    initial_cash: f64,
-    initial_position: f64,
-    target_price_method: String,
-    rebalance_threshold: f64,
-    max_position: f64,
+    pub band_config: BandConfig,
+    pub initial_cash: f64,
+    pub initial_position: f64,
+    pub target_price_method: PriceMethod,
+    pub rebalance_threshold: f64,
+    pub max_position: f64,
 }

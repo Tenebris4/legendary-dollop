@@ -1,9 +1,9 @@
-use fastnum::UD256;
+use std::cmp::Ordering;
 use serde::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Ord, PartialOrd)]
 pub enum OrderStatus {
     Filled, // Order completely filled, no remaining size
     PartiallyFilled, // Order partially filled, some remaining size
@@ -14,7 +14,7 @@ pub enum OrderStatus {
     Cancelled, // Order cancelled
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Eq, Ord, PartialOrd)]
 pub enum OrderSide {
     Buy,
     Sell,
@@ -23,8 +23,8 @@ pub enum OrderSide {
 // bids and asks, trades of orderbook, only include price, size
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Trade {
-    pub price: UD256,
-    pub size: UD256,
+    pub price: f64,
+    pub size: f64,
 }
 
 // current limit orders from polymarket
@@ -36,6 +36,24 @@ pub struct LimitOrderBook {
     pub timestamp: u64,
     pub token_id: String,
     pub order_side: OrderSide,
+}
+
+impl LimitOrderBook {
+    pub fn best_bid(&self) -> Option<&Trade> {
+        self.bids.first()
+    }
+
+    pub fn best_ask(&self) -> Option<&Trade> {
+        self.asks.first()
+    }
+
+    pub fn bid_volume(&self) -> f64 {
+        self.bids.iter().map(|trade| trade.size).sum()
+    }
+
+    pub fn ask_volume(&self) -> f64 {
+        self.asks.iter().map(|trade| trade.size).sum()
+    }
 }
 
 // If side = BUY
@@ -51,21 +69,67 @@ pub struct LimitOrderBook {
 
 // manages our limit orders
 pub struct CoreOrderBook {
-    pub current_orders:  Vec<Order>, // order_id -> Order
+    pub current_orders:  HashMap<String, Order>, // order_id -> Order
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+impl CoreOrderBook {
+    pub fn new(current_orders: HashMap<String, Order>) -> Self {
+        Self { current_orders }
+    }
+
+    pub fn get_current_orders(&self) -> Vec<&Order> {
+        self.current_orders.values().collect()
+    }
+
+    pub fn clear_orders(&mut self) {
+        self.current_orders.clear();
+    }
+
+    pub fn add_order(&mut self, order: Order) {
+        self.current_orders.insert(order.order_id.clone(), order);
+    }
+
+    pub fn remove_order(&mut self, order_id: &str) {
+        self.current_orders.remove(order_id);
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, PartialOrd)]
 pub struct Order {
     pub order_id: String,
-    pub price: UD256,
-    pub size: UD256,
+    pub price: f64,
+    pub size: f64,
     pub maker: String,
     pub taker: String,
     pub min_size: Option<u32>,
     pub tick_size: Option<f64>,
-    pub last_trade_price: Option<UD256>,
+    pub last_trade_price: Option<f64>,
     pub side: OrderSide,
     pub status: OrderStatus,
+}
+
+impl Order {
+    pub fn new(
+        order_id: String,
+        price: f64,
+        size: f64,
+        maker: String,
+        taker: String,
+        side: OrderSide,
+    ) -> Self {
+        Self {
+            order_id,
+            price,
+            size,
+            maker,
+            taker,
+            min_size: None,
+            tick_size: None,
+            last_trade_price: None,
+            side,
+            status: OrderStatus::Open,
+        }
+    }
 }
 
 // current orders, for selling, current token holdings
@@ -76,5 +140,5 @@ pub struct Inventory {
 pub struct TokenInfo {
     pub token_id: String,
     pub side: OrderSide,
-    pub size: UD256,
+    pub size: f64,
 }

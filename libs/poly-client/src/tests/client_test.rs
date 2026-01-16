@@ -65,7 +65,6 @@ async fn test_get_trades() {
         before: None,
         after: None,
     };
-    let result = client.get_trades(params, None).await;
-    println!("Trades: {:?}", result);
-    assert!(result.is_ok());
+    let result = client.get_trades(params, None).await.unwrap();
+    println!("Trades: {}", serde_json::json!(result).to_string());
 }
