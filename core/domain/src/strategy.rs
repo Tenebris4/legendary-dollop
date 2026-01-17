@@ -1,16 +1,16 @@
-use crate::config::{BandConfig, MarketMakerConfig, MIN_SIZE};
+use crate::config::{BandConfig, MIN_SIZE, MarketMakerConfig};
 use crate::errors::StrategyError;
 use crate::orderbook::{CoreOrderBook, Inventory, LimitOrderBook, Order, OrderSide};
+use crate::orderbuilder::OrderBuilder;
 use ftlog::warn;
 use std::cmp::{PartialEq, min};
-use utils::math::abs;
 
 // strategies only handle the logic, execution, as in interacting with clients to place, execute orders is handled by engines
 // anything internally, like maintaining state, calculating new orders to place, orders to cancel, is handled by strategies
 // tracking positions, inventory, etc is also handled by strategies
 pub trait Strategy {
     fn execute_strategy(
-        &self,
+        &mut self,
         live_order_book: LimitOrderBook,
     ) -> Result<StateUpdate, StrategyError>;
     fn process_fills(&mut self, filled_orders: &Vec<Order>);
@@ -21,15 +21,14 @@ pub struct StateUpdate {
     pub new_orders: Vec<String>,
 }
 
-pub struct MarketMakerStrategy {
+pub struct MarketMakerStrategy<B: OrderBuilder> {
     // Add any necessary fields for the SimpleStrategy
     pub inventory: Inventory,
     pub orderbook: CoreOrderBook,
     pub band_config: BandConfig,
     pub market_maker_config: MarketMakerConfig,
     pub last_rebalance_price: Option<f64>,
-    pub position: f64, // current position
-    pub fund: f64,     // current cash
+    pub order_builder: B,
 }
 
 impl PartialEq for OrderSide {
@@ -42,12 +41,13 @@ impl PartialEq for OrderSide {
     }
 }
 
-impl MarketMakerStrategy {
+impl<B: OrderBuilder> MarketMakerStrategy<B> {
     pub fn new(
         inventory: Inventory,
         orderbook: CoreOrderBook,
         band_config: BandConfig,
         market_maker_config: MarketMakerConfig,
+        builder: B,
     ) -> Self {
         Self {
             inventory,
@@ -55,17 +55,8 @@ impl MarketMakerStrategy {
             band_config,
             market_maker_config,
             last_rebalance_price: None,
-            position: 0.0,
-            fund: 0.0,
+            order_builder: builder,
         }
-    }
-
-    fn update_inventory(&mut self, new_inventory: Inventory) {
-        todo!()
-    }
-
-    fn update_orderbook(&mut self, new_orderbook: CoreOrderBook) {
-        todo!()
     }
 
     fn get_target_price(&self, live_order_book: LimitOrderBook) -> Result<f64, StrategyError> {
@@ -107,16 +98,15 @@ impl MarketMakerStrategy {
         }
     }
 
-    fn get_cancellable_orders(&self, target_price: Result<f64, StrategyError>) -> Vec<&Order> {
+    fn get_cancellable_orders(&self, target_price: Option<f64>) -> Vec<&Order> {
         let mut cancellable_orders: Vec<&Order> = Vec::new();
         let target_price = match target_price {
-            Ok(price) => price,
-            Err(_) => return self.orderbook.get_current_orders(),
+            Some(price) => price,
+            None => return self.orderbook.get_current_orders(),
         };
-        let mut inband_orders: Vec<&Order> = self
-            .get_inband_orders(target_price)
-            .into_iter()
-            .collect();
+
+        let mut inband_orders: Vec<&Order> =
+            self.get_inband_orders(target_price).into_iter().collect();
 
         let mut band_amount = inband_orders.iter().map(|order| order.size).sum::<f64>();
 
@@ -159,7 +149,7 @@ impl MarketMakerStrategy {
             .collect()
     }
 
-    fn get_new_orders(&self, target_price: Result<f64, StrategyError>) -> Vec<Order> {
+    fn get_new_orders(&self, target_price: Option<f64>) -> Vec<Order> {
         let target_price = match target_price {
             Ok(price) => price,
             Err(_) => return vec![],
@@ -185,45 +175,93 @@ impl MarketMakerStrategy {
         let inband_orders = self.get_inband_orders(target_price);
         let band_amount = inband_orders.iter().map(|order| order.size).sum::<f64>();
 
-        let orders: Vec<Order> = vec![];
+        let mut orders: Vec<Order> = vec![];
 
         if band_amount < self.market_maker_config.band_config.min_amount {
             let needed_amount = self.market_maker_config.band_config.avg_amount - band_amount;
 
-
-            let max_sell_size = needed_amount
-                .min(self.position)
-                .min(self.market_maker_config.max_position + self.position - pending_sell_amount);
+            let max_sell_size = needed_amount.min(self.inventory.position()).min(
+                self.market_maker_config.max_position + self.inventory.position()
+                    - pending_sell_amount,
+            );
 
             if max_sell_size >= MIN_SIZE {
                 // create sell order
                 // update positions, etc.
+                orders.push(self.order_builder.build_order(
+                    sell_price,
+                    max_sell_size,
+                    None,
+                    None,
+                    OrderSide::Sell,
+                ));
             }
         }
 
         if band_amount < self.band_config.avg_amount {
             // calculate buy orders
 
-            let max_buy_size = (self.band_config.avg_amount - band_amount).min(self.fund / buy_price).min(
-                self.market_maker_config.max_position - (self.position + pending_buy_amount),
-            );
+            let max_buy_size = (self.band_config.avg_amount - band_amount)
+                .min(self.inventory.fund() / buy_price)
+                .min(
+                    self.market_maker_config.max_position
+                        - (self.inventory.position() + pending_buy_amount),
+                );
 
             if max_buy_size >= MIN_SIZE {
                 // create buy order
                 // update positions, etc.
+                orders.push(self.order_builder.build_order(
+                    buy_price,
+                    max_buy_size,
+                    None,
+                    None,
+                    OrderSide::Buy,
+                ));
             }
         }
 
-        vec![]
+        orders
     }
 }
 
-impl Strategy for MarketMakerStrategy {
+impl<B: OrderBuilder> Strategy for MarketMakerStrategy<B> {
     fn execute_strategy(
-        &self,
+        &mut self,
         live_order_book: LimitOrderBook,
     ) -> Result<StateUpdate, StrategyError> {
-        todo!()
+        let target_price = match self.get_target_price(live_order_book) {
+            Ok(price) => Some(price),
+            Err(_) => None,
+        };
+
+        let should_rebalance = self.should_rebalance();
+
+        if !should_rebalance {
+            return Ok(StateUpdate {
+                cancellable_orders: vec![],
+                new_orders: vec![],
+            });
+        }
+
+        let cancellable_orders: Vec<String> = self
+            .get_cancellable_orders(target_price)
+            .into_iter()
+            .map(|order| order.order_id.clone())
+            .collect();
+
+        let new_orders: Vec<String> = self
+            .get_new_orders(target_price)
+            .into_iter()
+            .map(|order| order.order_id.clone())
+            .collect();
+
+        self.last_rebalance_price = target_price;
+
+        Ok(StateUpdate {
+            cancellable_orders,
+            new_orders,
+        })
     }
 
     fn process_fills(&mut self, filled_orders: &Vec<Order>) {

@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 fastnum = "0.7.4"
+sonyflake = "0.4.0"

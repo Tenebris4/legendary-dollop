@@ -1,7 +1,6 @@
-use std::cmp::Ordering;
 use serde::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Ord, PartialOrd)]
 pub enum OrderStatus {
@@ -99,8 +98,8 @@ pub struct Order {
     pub order_id: String,
     pub price: f64,
     pub size: f64,
-    pub maker: String,
-    pub taker: String,
+    pub maker: Option<String>,
+    pub taker: Option<String>,
     pub min_size: Option<u32>,
     pub tick_size: Option<f64>,
     pub last_trade_price: Option<f64>,
@@ -113,9 +112,10 @@ impl Order {
         order_id: String,
         price: f64,
         size: f64,
-        maker: String,
-        taker: String,
+        maker: Option<String>,
+        taker: Option<String>,
         side: OrderSide,
+        status: OrderStatus,
     ) -> Self {
         Self {
             order_id,
@@ -127,14 +127,40 @@ impl Order {
             tick_size: None,
             last_trade_price: None,
             side,
-            status: OrderStatus::Open,
+            status,
         }
     }
 }
 
 // current orders, for selling, current token holdings
 pub struct Inventory {
-    pub tokens: HashMap<String, TokenInfo>, // amount of current tokens
+    position: f64, // current position size
+    fund: f64,     // current cash available
+}
+
+impl Inventory {
+    pub fn new(position: f64, fund: f64) -> Self {
+        Self {
+            position,
+            fund,
+        }
+    }
+
+    pub fn set_position(&mut self, position: f64) {
+        self.position = position;
+    }
+
+    pub fn set_fund(&mut self, fund: f64) {
+        self.fund = fund;
+    }
+
+    pub fn position(&self) -> f64 {
+        self.position
+    }
+
+    pub fn fund(&self) -> f64 {
+        self.fund
+    }
 }
 
 pub struct TokenInfo {
