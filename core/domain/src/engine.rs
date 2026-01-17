@@ -5,7 +5,7 @@ use crate::strategy::Strategy;
 const TOKEN_ID: &str = "123";
 
 pub trait Engine {
-    fn on_tick(&self, strategy: &impl Strategy) -> Result<(), EngineError>;
+    fn on_tick(&self, strategy: &mut impl Strategy) -> Result<(), EngineError>;
 }
 
 pub struct MarketMakerEngine<C: ClobClient> {
@@ -20,7 +20,7 @@ impl<C: ClobClient> MarketMakerEngine<C> {
 }
 
 impl<C: ClobClient> Engine for MarketMakerEngine<C> {
-    fn on_tick(&self, strategy: &impl Strategy) -> Result<(), EngineError> {
+    fn on_tick(&self, strategy: &mut impl Strategy) -> Result<(), EngineError> {
         // Implementation of the market-making engine execution logic
         // This is a placeholder for the actual logic
         loop {

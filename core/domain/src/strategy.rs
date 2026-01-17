@@ -151,8 +151,8 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
 
     fn get_new_orders(&self, target_price: Option<f64>) -> Vec<Order> {
         let target_price = match target_price {
-            Ok(price) => price,
-            Err(_) => return vec![],
+            Some(price) => price,
+            None => return vec![],
         };
         let pending_buy_amount: f64 = self
             .orderbook
@@ -256,7 +256,7 @@ impl<B: OrderBuilder> Strategy for MarketMakerStrategy<B> {
             .map(|order| order.order_id.clone())
             .collect();
 
-        self.last_rebalance_price = target_price;
+        self.inventory.set_last_rebalance_price(target_price);
 
         Ok(StateUpdate {
             cancellable_orders,
