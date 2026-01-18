@@ -1,10 +1,10 @@
 extern crate core;
 
-mod orderbook;
+pub mod orderbook;
 mod config;
 mod strategy;
-mod engine;
-mod clients;
-mod errors;
+pub mod engine;
+pub mod traits;
+pub mod errors;
 mod orderbuilder;
 mod logging;

@@ -1,12 +1,11 @@
-use crate::clients::ClobClient;
+use crate::traits::clients::ClobClient;
 use crate::errors::EngineError;
-use crate::logging::LogEntry;
 use crate::strategy::Strategy;
 
-const TOKEN_ID: &str = "123";
+const TOKEN_ID: &str = "16419649354067298412736919830777830730026677464626899811394461690794060330642";
 
 pub trait Engine {
-    fn on_tick(&self, strategy: &mut impl Strategy) -> Result<(), EngineError>;
+    async fn on_tick(&self, strategy: &mut impl Strategy) -> Result<(), EngineError>;
 }
 
 pub struct MarketMakerEngine<C: ClobClient> {
@@ -21,7 +20,7 @@ impl<C: ClobClient> MarketMakerEngine<C> {
 }
 
 impl<C: ClobClient> Engine for MarketMakerEngine<C> {
-    fn on_tick(&self, strategy: &mut impl Strategy) -> Result<(), EngineError> {
+    async fn on_tick(&self, strategy: &mut impl Strategy) -> Result<(), EngineError> {
         // Implementation of the market-making engine execution logic
         // This is a placeholder for the actual logic
         loop {
