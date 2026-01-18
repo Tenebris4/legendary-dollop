@@ -1,5 +1,6 @@
 use crate::clients::ClobClient;
 use crate::errors::EngineError;
+use crate::logging::LogEntry;
 use crate::strategy::Strategy;
 
 const TOKEN_ID: &str = "123";
@@ -24,8 +25,10 @@ impl<C: ClobClient> Engine for MarketMakerEngine<C> {
         // Implementation of the market-making engine execution logic
         // This is a placeholder for the actual logic
         loop {
-            let live_order_book = self.clob_client.get_live_orderbook(TOKEN_ID)?;
-            strategy.execute_strategy(live_order_book).expect("TODO: panic message");
+            let live_order_book = &self.clob_client.get_live_orderbook(TOKEN_ID)?;
+            let (cancellable_orders, new_orders) = strategy.execute_strategy(live_order_book).expect("Strategy execution failed");
+
+            strategy.log_entry(live_order_book);
         }
     }
 }

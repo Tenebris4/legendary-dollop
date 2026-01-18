@@ -1,9 +1,10 @@
 use crate::config::{BandConfig, MIN_SIZE, MarketMakerConfig};
 use crate::errors::StrategyError;
-use crate::orderbook::{CoreOrderBook, Inventory, LimitOrderBook, Order, OrderSide};
+use crate::orderbook::{CoreOrderBook, Inventory, LimitOrderBook, Order, OrderSide, TokenType};
 use crate::orderbuilder::OrderBuilder;
 use log::{error, info, warn};
 use std::cmp::PartialEq;
+use crate::logging::LogEntry;
 
 // strategies only handle the logic, execution, as in interacting with clients to place, execute orders is handled by engines
 // anything internally, like maintaining state, calculating new orders to place, orders to cancel, is handled by strategies
@@ -11,15 +12,10 @@ use std::cmp::PartialEq;
 pub trait Strategy {
     fn execute_strategy(
         &mut self,
-        live_order_book: LimitOrderBook,
-    ) -> Result<StateUpdate, StrategyError>;
+        live_order_book: &LimitOrderBook,
+    ) -> Result<(Vec<String>, Vec<Order>), StrategyError>;
     fn process_fills(&mut self, _filled_orders: &Vec<Order>);
-}
-
-#[derive(Debug)]
-pub struct StateUpdate {
-    pub cancellable_orders: Vec<String>,
-    pub new_orders: Vec<String>,
+    fn log_entry(&self, live_order_book: &LimitOrderBook) -> LogEntry;
 }
 
 pub struct MarketMakerStrategy<B: OrderBuilder> {
@@ -58,7 +54,7 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
         }
     }
 
-    fn get_target_price(&self, live_order_book: LimitOrderBook) -> Result<f64, StrategyError> {
+    fn get_target_price(&self, live_order_book: &LimitOrderBook) -> Result<f64, StrategyError> {
         info!("Calculating target price...");
         let best_bid = live_order_book.best_bid().ok_or_else(|| {
             StrategyError::OrderBookError("No bids available in the order book".to_string())
@@ -112,7 +108,7 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
             Some(price) => price,
             None => {
                 info!("No target price, cancelling all existing orders.");
-                return self.orderbook.get_current_orders();
+                return self.orderbook.current_orders();
             }
         };
 
@@ -121,7 +117,7 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
         // cancel out of band orders
         let out_of_band_orders: Vec<&Order> = self
             .orderbook
-            .get_current_orders()
+            .current_orders()
             .into_iter()
             .filter(|order| !inband_orders.contains(order))
             .collect();
@@ -256,30 +252,43 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
 
         orders
     }
+
+    fn get_mid_price(&self, live_order_book: &LimitOrderBook) -> Result<f64, StrategyError> {
+        info!("Calculating target price...");
+        let best_bid = live_order_book.best_bid().ok_or_else(|| {
+            StrategyError::OrderBookError("No bids available in the order book".to_string())
+        })?;
+
+        let best_ask = live_order_book.best_ask().ok_or_else(|| {
+            StrategyError::OrderBookError("No bids available in the order book".to_string())
+        })?;
+
+        Ok((best_bid.price + best_ask.price) / 2.0)
+    }
 }
 
 impl<B: OrderBuilder> Strategy for MarketMakerStrategy<B> {
     fn execute_strategy(
         &mut self,
-        live_order_book: LimitOrderBook,
-    ) -> Result<StateUpdate, StrategyError> {
+        live_order_book: &LimitOrderBook,
+    ) -> Result<(Vec<String>, Vec<Order>), StrategyError> {
         info!("Executing strategy...");
-        let target_price_result = self.get_target_price(live_order_book);
+        let target_price = self.get_target_price(live_order_book);
 
-        if let Err(e) = &target_price_result {
+        if let Err(e) = &target_price {
             error!("Failed to get target price: {}", e);
             return Err(e.clone());
         }
-        let target_price = target_price_result.unwrap();
+        let target_price = target_price.unwrap();
 
         let should_rebalance = self.should_rebalance(target_price);
 
         if !should_rebalance {
             info!("No rebalance needed. Skipping order updates.");
-            return Ok(StateUpdate {
-                cancellable_orders: vec![],
-                new_orders: vec![],
-            });
+            return Ok((
+                vec![],
+                vec![],
+            ));
         }
 
         let inband_orders = self.get_inband_orders(target_price);
@@ -298,22 +307,68 @@ impl<B: OrderBuilder> Strategy for MarketMakerStrategy<B> {
             .into_iter()
             .map(|order| order.order_id.clone())
             .collect();
-        let new_orders: Vec<String> = new_orders_vec
-            .into_iter()
-            .map(|order| order.order_id.clone())
-            .collect();
 
         self.inventory.update_position(position_loss, position_gain);
         self.inventory.update_last_rebalance_price(Some(target_price));
 
-        Ok(StateUpdate {
+        Ok((
             cancellable_orders,
-            new_orders,
-        })
+            new_orders_vec,
+        ))
     }
 
     fn process_fills(&mut self, filled_orders: &Vec<Order>) {
-        todo!()
+        for order in filled_orders {
+            match order.side {
+                OrderSide::Buy => {
+                    let new_fund = self.inventory.fund() - (order.price * order.size);
+                    self.inventory.update_fund(new_fund);
+                }
+                OrderSide::Sell => {
+                    let new_fund = self.inventory.fund() + (order.price * order.size);
+                    self.inventory.update_fund(new_fund);
+                }
+            }
+            self.orderbook.update_order(order.order_id.as_str(), order.size);
+            info!(
+                "Processed filled order: id={}, side={:?}, size={}, price={}",
+                order.order_id, order.side, order.size, order.price
+            );
+        }
+
+        let yes_tokens = self
+            .orderbook
+            .current_orders()
+            .iter()
+            .filter(|order| order.token_type == TokenType::Yes)
+            .map(|order| order.size)
+            .sum::<f64>();
+
+        let no_tokens = self
+            .orderbook
+            .current_orders()
+            .iter()
+            .filter(|order| order.token_type == TokenType::No)
+            .map(|order| order.size)
+            .sum::<f64>();
+
+        if yes_tokens == no_tokens {
+            // merge tokens
+        }
+    }
+
+    fn log_entry(&self, live_orderbook: &LimitOrderBook) -> LogEntry {
+        // needs unrealized_pnl, cash, position
+        let price = self.get_mid_price(live_orderbook).unwrap_or_else(|e| {
+            error!("Mid price error: {}", e);
+            0.0
+        });
+
+        let unrealized_pnl = self.inventory.fund() + self.inventory.position() * price;
+        let entry = LogEntry::new(unrealized_pnl, self.inventory.fund(), self.inventory.position());
+
+        info!("Entry: {}", entry);
+        entry
     }
 }
 
@@ -364,6 +419,7 @@ mod tests {
                 Some("test_maker".to_string()), // Dummy maker
                 Some("test_taker".to_string()), // Dummy taker
                 side,
+                TokenType::Yes,
                 OrderStatus::Open,
             )
         }
@@ -378,6 +434,7 @@ mod tests {
             Some("test_maker".to_string()),
             Some("test_taker".to_string()),
             side,
+            TokenType::Yes,
             OrderStatus::Open,
         )
     }
@@ -453,7 +510,7 @@ mod tests {
             order_side: OrderSide::Buy, // This field isn't used in get_target_price
         };
 
-        let target_price = strategy.get_target_price(live_order_book).unwrap();
+        let target_price = strategy.get_target_price(&live_order_book).unwrap();
         assert_eq!(target_price, 0.505); // (0.50 + 0.51) / 2
     }
 
@@ -481,7 +538,7 @@ mod tests {
             order_side: OrderSide::Buy,
         };
 
-        let target_price = strategy.get_target_price(live_order_book).unwrap();
+        let target_price = strategy.get_target_price(&live_order_book).unwrap();
         // (0.50 * 10.0 + 0.51 * 20.0) / (10.0 + 20.0) = (5.0 + 10.2) / 30.0 = 15.2 / 30.0 = 0.506666...
         assert!((target_price - 0.5066666666666667).abs() < 1e-9);
     }
@@ -505,7 +562,7 @@ mod tests {
             order_side: OrderSide::Buy,
         };
 
-        let result = strategy.get_target_price(live_order_book);
+        let result = strategy.get_target_price(&live_order_book);
         assert!(matches!(result, Err(StrategyError::OrderBookError(_))));
     }
 
@@ -528,7 +585,7 @@ mod tests {
             order_side: OrderSide::Buy,
         };
 
-        let result = strategy.get_target_price(live_order_book);
+        let result = strategy.get_target_price(&live_order_book);
         assert!(matches!(result, Err(StrategyError::OrderBookError(_))));
     }
 
@@ -648,7 +705,7 @@ mod tests {
             market_maker_config,
         );
 
-        info!("Current Orders: {:?}", strategy.orderbook.get_current_orders());
+        info!("Current Orders: {:?}", strategy.orderbook.current_orders());
 
         let inband_orders = strategy.get_inband_orders(0.5);
         let cancellable = strategy.get_cancellable_orders(Some(0.5), inband_orders);
@@ -741,9 +798,9 @@ mod tests {
             order_side: OrderSide::Buy,
         };
 
-        let state_update = strategy.execute_strategy(live_order_book).unwrap();
-        assert!(state_update.cancellable_orders.is_empty());
-        assert!(state_update.new_orders.is_empty());
+        let state_update = strategy.execute_strategy(&live_order_book).unwrap();
+        assert!(state_update.0.is_empty());
+        assert!(state_update.1.is_empty());
     }
 
     // Verifies the full strategy execution flow when a rebalance is triggered.
@@ -784,18 +841,18 @@ mod tests {
         // In-band order "inband_id_1" (price 0.48) is kept. Band amount is 50.
         // New orders are needed to bring band amount to avg_amount (200).
         // A new buy order of size 150 will be created at price 0.485 (0.505 - 0.02).
-        let state_update = strategy.execute_strategy(live_order_book).unwrap();
+        let state_update = strategy.execute_strategy(&live_order_book).unwrap();
 
-        assert_eq!(state_update.cancellable_orders.len(), 1);
+        assert_eq!(state_update.0.len(), 1);
         assert!(
             state_update
-                .cancellable_orders
+                .0
                 .contains(&"cancel_id_1".to_string())
         );
 
-        assert_eq!(state_update.new_orders.len(), 1);
-        let new_order_id = state_update.new_orders.first().unwrap();
-        assert!(new_order_id.starts_with("test-order-0.485-150-BUY"));
+        assert_eq!(state_update.1.len(), 1);
+        let new_order = state_update.1.first().unwrap();
+        assert!(new_order.order_id.starts_with("test-order-0.485-150-BUY"));
     }
 
     // Verifies that the strategy returns an error if the target price calculation fails.
@@ -818,7 +875,7 @@ mod tests {
             order_side: OrderSide::Buy,
         };
 
-        let result = strategy.execute_strategy(live_order_book);
+        let result = strategy.execute_strategy(&live_order_book);
         assert!(result.is_err());
         assert!(matches!(result, Err(StrategyError::OrderBookError(_))));
     }

@@ -19,6 +19,12 @@ pub enum OrderSide {
     Sell,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, PartialOrd)]
+pub enum TokenType {
+    Yes,
+    No,
+}
+
 // bids and asks, trades of orderbook, only include price, size
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Trade {
@@ -76,7 +82,7 @@ impl CoreOrderBook {
         Self { current_orders }
     }
 
-    pub fn get_current_orders(&self) -> Vec<&Order> {
+    pub fn current_orders(&self) -> Vec<&Order> {
         self.current_orders.values().collect()
     }
 
@@ -91,6 +97,18 @@ impl CoreOrderBook {
     pub fn remove_order(&mut self, order_id: &str) {
         self.current_orders.remove(order_id);
     }
+
+    pub fn update_order(&mut self, order_id: &str, size: f64) {
+        if let Some(order) = self.current_orders.get_mut(order_id) {
+            order.size -= size;
+
+            if order.size <= 0.0 {
+                order.status = OrderStatus::Filled;
+            } else {
+                order.status = OrderStatus::PartiallyFilled;
+            }
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, PartialOrd)]
@@ -104,6 +122,7 @@ pub struct Order {
     pub tick_size: Option<f64>,
     pub last_trade_price: Option<f64>,
     pub side: OrderSide,
+    pub token_type: TokenType,
     pub status: OrderStatus,
 }
 
@@ -115,6 +134,7 @@ impl Order {
         maker: Option<String>,
         taker: Option<String>,
         side: OrderSide,
+        token_type: TokenType,
         status: OrderStatus,
     ) -> Self {
         Self {
@@ -126,6 +146,7 @@ impl Order {
             min_size: None,
             tick_size: None,
             last_trade_price: None,
+            token_type,
             side,
             status,
         }
