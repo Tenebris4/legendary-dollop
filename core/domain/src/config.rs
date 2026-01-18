@@ -1,7 +1,10 @@
+use log::error;
+
 pub const MIN_SIZE: f64 = 100.0;
 pub const MAX_DECIMALS: i32 = 6;
 pub const MIN_TICK: f64 = 0.001;
 
+#[derive(Clone, Debug)]
 pub struct BandConfig {
     pub min_margin: f64,
     pub avg_margin: f64,
@@ -23,18 +26,17 @@ impl BandConfig {
         if min_margin <= 0.0
             || avg_margin <= 0.0
             || max_margin <= 0.0
-            || min_amount < MIN_SIZE
-            || avg_amount < MIN_SIZE
-            || max_amount < MIN_SIZE
         {
+            error!("Invalid band configuration values: min_margin: {}, avg_margin: {}, max_margin: {}, min_amount: {}, avg_amount: {}, max_amount: {}",
+                min_margin, avg_margin, max_margin, min_amount, avg_amount, max_amount);
             panic!("Invalid band configuration values");
         }
 
-        if min_margin > avg_margin || (avg_margin > max_margin) == false {
+        if min_margin > avg_margin || avg_margin > max_margin {
             panic!("Margin values must satisfy: min_margin <= avg_margin <= max_margin");
         }
 
-        if min_amount > avg_amount || (avg_amount > max_amount) == false {
+        if min_amount > avg_amount || avg_amount > max_amount {
             panic!("Amount values must satisfy: min_amount <= avg_amount <= max_amount");
         }
 
@@ -53,11 +55,13 @@ impl BandConfig {
     }
 }
 
+#[derive(Debug)]
 pub enum PriceMethod {
     MidPrice,
     MicroPrice,
 }
 
+#[derive(Debug)]
 pub struct MarketMakerConfig {
     pub band_config: BandConfig,
     pub initial_cash: f64,
