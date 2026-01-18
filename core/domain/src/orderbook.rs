@@ -132,7 +132,7 @@ impl Order {
     }
 }
 
-// current orders, for selling, current token holdings
+// current positions, fund, last_rebalance_price
 pub struct Inventory {
     position: f64, // current position size
     fund: f64,     // current cash available
@@ -148,8 +148,8 @@ impl Inventory {
         }
     }
 
-    pub fn update_position(&mut self, position: f64) {
-        self.position = position;
+    pub fn update_position(&mut self, position_loss: f64, position_gain: f64) {
+        self.position = self.position - position_loss + position_gain;
     }
 
     pub fn update_fund(&mut self, fund: f64) {

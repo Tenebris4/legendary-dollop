@@ -90,10 +90,9 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
         Ok(target_price)
     }
 
-    fn should_rebalance(&self) -> bool {
+    fn should_rebalance(&self, target_price: f64) -> bool {
         if let Some(last_price) = self.inventory.last_rebalance_price() {
-            // Placeholder for actual price comparison logic
-            let price_change = (last_price - last_price).abs() / last_price;
+            let price_change = (target_price - last_price).abs() / last_price;
             let rebalance = price_change >= self.market_maker_config.rebalance_threshold;
             info!(
                 "Should rebalance: {} (price_change: {}, threshold: {})",
@@ -106,19 +105,16 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
         }
     }
 
-    fn get_cancellable_orders(&self, target_price: Option<f64>) -> Vec<&Order> {
+    fn get_cancellable_orders<'a>(&'a self, target_price: Option<f64>, mut inband_orders: Vec<&'a Order>) -> Vec<&'a Order> {
         info!("Getting cancellable orders...");
         let mut cancellable_orders: Vec<&Order> = Vec::new();
-        let target_price = match target_price {
+        let _target_price = match target_price {
             Some(price) => price,
             None => {
                 info!("No target price, cancelling all existing orders.");
                 return self.orderbook.get_current_orders();
             }
         };
-
-        let mut inband_orders: Vec<&Order> =
-            self.get_inband_orders(target_price).into_iter().collect();
 
         let mut band_amount = inband_orders.iter().map(|order| order.size).sum::<f64>();
 
@@ -175,7 +171,7 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
             .collect()
     }
 
-    fn get_new_orders(&self, target_price: Option<f64>) -> Vec<Order> {
+    fn get_new_orders(&self, target_price: Option<f64>, band_amount: f64) -> Vec<Order> {
         info!("Getting new orders to place...");
         let target_price = match target_price {
             Some(price) => price,
@@ -202,8 +198,6 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
 
         let sell_price = target_price + self.band_config.avg_margin;
         let buy_price = target_price - self.band_config.avg_margin;
-        let inband_orders = self.get_inband_orders(target_price);
-        let band_amount = inband_orders.iter().map(|order| order.size).sum::<f64>();
 
         info!(
             "Current in-band amount: {}. Min amount: {}. Avg amount: {}",
@@ -278,7 +272,7 @@ impl<B: OrderBuilder> Strategy for MarketMakerStrategy<B> {
         }
         let target_price = target_price_result.unwrap();
 
-        let should_rebalance = self.should_rebalance();
+        let should_rebalance = self.should_rebalance(target_price);
 
         if !should_rebalance {
             info!("No rebalance needed. Skipping order updates.");
@@ -288,25 +282,28 @@ impl<B: OrderBuilder> Strategy for MarketMakerStrategy<B> {
             });
         }
 
-        let cancellable_orders_vec = self.get_cancellable_orders(Some(target_price));
-        let new_orders_vec = self.get_new_orders(Some(target_price));
+        let inband_orders = self.get_inband_orders(target_price);
+        let band_amount: f64 = inband_orders.iter().map(|order| order.size).sum();
 
+        let cancellable_orders_vec = self.get_cancellable_orders(Some(target_price), inband_orders);
+        let position_gain: f64 = cancellable_orders_vec.iter().map(|order| order.size).sum();
+        let new_orders_vec = self.get_new_orders(Some(target_price), band_amount);
         info!(
             "Strategy suggests cancelling {} orders and creating {} new orders.",
             cancellable_orders_vec.len(),
             new_orders_vec.len()
         );
-
+        let position_loss: f64 = new_orders_vec.iter().map(|order| order.size).sum();
         let cancellable_orders: Vec<String> = cancellable_orders_vec
             .into_iter()
             .map(|order| order.order_id.clone())
             .collect();
-
         let new_orders: Vec<String> = new_orders_vec
             .into_iter()
             .map(|order| order.order_id.clone())
             .collect();
 
+        self.inventory.update_position(position_loss, position_gain);
         self.inventory.update_last_rebalance_price(Some(target_price));
 
         Ok(StateUpdate {
@@ -315,7 +312,7 @@ impl<B: OrderBuilder> Strategy for MarketMakerStrategy<B> {
         })
     }
 
-    fn process_fills(&mut self, _filled_orders: &Vec<Order>) {
+    fn process_fills(&mut self, filled_orders: &Vec<Order>) {
         todo!()
     }
 }
@@ -547,7 +544,7 @@ mod tests {
         let strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
 
-        assert!(strategy.should_rebalance());
+        assert!(strategy.should_rebalance(0.5));
     }
 
     // Verifies that `should_rebalance` returns false when the price change is below the defined threshold.
@@ -560,11 +557,9 @@ mod tests {
 
         let mut strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
-        strategy.inventory.update_last_rebalance_price(Some(100.0)); // Simulate last rebalance price
+        strategy.inventory.update_last_rebalance_price(Some(0.5)); // Simulate last rebalance price
 
-        // Note: The current implementation of `should_rebalance` uses `(last_price - last_price).abs() / last_price` which is always 0.
-        // This test will pass based on the current broken logic.
-        assert!(!strategy.should_rebalance());
+        assert!(!strategy.should_rebalance(0.501));
     }
 
     // Verifies that `should_rebalance` returns true when the price change is above the defined threshold.
@@ -577,11 +572,9 @@ mod tests {
 
         let mut strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
-        strategy.inventory.update_last_rebalance_price(Some(100.0)); // Simulate last rebalance price
+        strategy.inventory.update_last_rebalance_price(Some(0.5)); // Simulate last rebalance price
 
-        // Same note as above about the broken `should_rebalance` implementation.
-        // With current logic, this will still be false.
-        assert!(!strategy.should_rebalance());
+        assert!(strategy.should_rebalance(0.51));
     }
 
     // Test for get_cancellable_orders
@@ -599,7 +592,7 @@ mod tests {
         let strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
 
-        let cancellable = strategy.get_cancellable_orders(None);
+        let cancellable = strategy.get_cancellable_orders(None, vec![]);
         assert_eq!(cancellable.len(), 2);
         assert!(cancellable.iter().any(|o| o.order_id == "id1"));
         assert!(cancellable.iter().any(|o| o.order_id == "id2"));
@@ -621,7 +614,8 @@ mod tests {
         let strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
 
-        let cancellable = strategy.get_cancellable_orders(Some(0.5));
+        let inband_orders = strategy.get_inband_orders(0.5);
+        let cancellable = strategy.get_cancellable_orders(Some(0.5), inband_orders);
         assert_eq!(cancellable.len(), 2);
         assert!(cancellable.iter().any(|o| o.order_id == "out_of_band_buy"));
         assert!(cancellable.iter().any(|o| o.order_id == "out_of_band_sell"));
@@ -656,7 +650,8 @@ mod tests {
 
         info!("Current Orders: {:?}", strategy.orderbook.get_current_orders());
 
-        let cancellable = strategy.get_cancellable_orders(Some(0.5));
+        let inband_orders = strategy.get_inband_orders(0.5);
+        let cancellable = strategy.get_cancellable_orders(Some(0.5), inband_orders);
         assert_eq!(cancellable.len(), 2);
         assert!(cancellable.iter().any(|o| o.order_id == "id2"));
         assert!(cancellable.iter().any(|o| o.order_id == "id3"));
@@ -687,7 +682,7 @@ mod tests {
         // band_amount is 50, which is < min_amount (100).
         // needed_amount is avg_amount (200) - band_amount (50) = 150.
         // The code creates a buy order for the needed_amount.
-        let new_orders = strategy.get_new_orders(Some(0.5));
+        let new_orders = strategy.get_new_orders(Some(0.5), 50.0);
         assert_eq!(new_orders.len(), 1);
 
         let new_buy_order = new_orders.first().unwrap();
@@ -696,25 +691,34 @@ mod tests {
         assert!((new_buy_order.size - 150.0).abs() < 1e-9);
     }
 
-    // Verifies that no new orders are created when the in-band amount is already sufficient (above `min_amount`).
+    // Verifies that new orders are created to top up to average amount when current band amount is between min and avg.
     #[test]
-    fn test_get_new_orders_sufficient_amount() {
-        let band_config = BandConfig::new(0.01, 0.02, 0.03, 100.0, 200.0, 300.0); // min_amount = 100
+    fn test_get_new_orders_tops_up_to_average() {
+        setup();
+        let band_config = BandConfig::new(0.01, 0.02, 0.03, 100.0, 300.0, 400.0); // min_amount = 100, avg_amount = 300
         let market_maker_config = MarketMakerConfig {
             band_config: band_config.clone(),
             ..create_mock_market_maker_config()
         };
         let mut orderbook = CoreOrderBook::new(HashMap::new());
-        let inventory = create_mock_inventory();
+        let inventory = Inventory::new(10.0, 10000.0, None); // give some position for sell order
 
         orderbook.add_order(create_mock_order("id1", 0.49, 75.0, OrderSide::Buy));
         orderbook.add_order(create_mock_order("id2", 0.51, 75.0, OrderSide::Sell));
+        // band amount is 150. avg_amount is 300. It should create orders to top up to 300.
 
         let strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
 
-        let new_orders = strategy.get_new_orders(Some(0.5));
-        assert_eq!(new_orders.len(), 0);
+        let new_orders = strategy.get_new_orders(Some(0.5), 150.0);
+        // It should create a buy order.
+        // `if band_amount < min_amount` is false. So no sell order.
+        // `if band_amount < avg_amount` is true. So a buy order is created.
+        // `max_buy_size` is 150. So one buy order of size 150.
+        assert_eq!(new_orders.len(), 1);
+        let new_order = new_orders.first().unwrap();
+        assert_eq!(new_order.side, OrderSide::Buy);
+        assert!((new_order.size - 150.0).abs() < 1e-9);
     }
 
     // Verifies that the strategy returns no orders to cancel or create when a rebalance is not triggered.
@@ -727,11 +731,11 @@ mod tests {
 
         let mut strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
-        strategy.inventory.update_last_rebalance_price(Some(100.0));
+        strategy.inventory.update_last_rebalance_price(Some(0.5));
 
         let live_order_book = LimitOrderBook {
-            bids: vec![create_mock_trade(100.0, 10.0)],
-            asks: vec![create_mock_trade(101.0, 10.0)],
+            bids: vec![create_mock_trade(0.50, 10.0)],
+            asks: vec![create_mock_trade(0.502, 10.0)],
             timestamp: 0,
             token_id: "test".to_string(),
             order_side: OrderSide::Buy,
