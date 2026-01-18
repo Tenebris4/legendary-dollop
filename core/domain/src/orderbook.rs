@@ -148,11 +148,11 @@ impl Inventory {
         }
     }
 
-    pub fn set_position(&mut self, position: f64) {
+    pub fn update_position(&mut self, position: f64) {
         self.position = position;
     }
 
-    pub fn set_fund(&mut self, fund: f64) {
+    pub fn update_fund(&mut self, fund: f64) {
         self.fund = fund;
     }
 
@@ -168,7 +168,7 @@ impl Inventory {
         self.last_rebalance_price
     }
 
-    pub fn set_last_rebalance_price(&mut self, price: Option<f64>) {
+    pub fn update_last_rebalance_price(&mut self, price: Option<f64>) {
         self.last_rebalance_price = price;
     }
 }

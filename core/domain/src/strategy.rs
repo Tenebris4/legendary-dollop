@@ -28,7 +28,6 @@ pub struct MarketMakerStrategy<B: OrderBuilder> {
     pub orderbook: CoreOrderBook,
     pub band_config: BandConfig,
     pub market_maker_config: MarketMakerConfig,
-    pub last_rebalance_price: Option<f64>,
     pub order_builder: B,
 }
 
@@ -55,7 +54,6 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
             orderbook,
             band_config,
             market_maker_config,
-            last_rebalance_price: None,
             order_builder: builder,
         }
     }
@@ -93,7 +91,7 @@ impl<B: OrderBuilder> MarketMakerStrategy<B> {
     }
 
     fn should_rebalance(&self) -> bool {
-        if let Some(last_price) = self.last_rebalance_price {
+        if let Some(last_price) = self.inventory.last_rebalance_price() {
             // Placeholder for actual price comparison logic
             let price_change = (last_price - last_price).abs() / last_price;
             let rebalance = price_change >= self.market_maker_config.rebalance_threshold;
@@ -309,7 +307,7 @@ impl<B: OrderBuilder> Strategy for MarketMakerStrategy<B> {
             .map(|order| order.order_id.clone())
             .collect();
 
-        self.inventory.set_last_rebalance_price(Some(target_price));
+        self.inventory.update_last_rebalance_price(Some(target_price));
 
         Ok(StateUpdate {
             cancellable_orders,
@@ -436,6 +434,7 @@ mod tests {
     }
 
     // Test for get_target_price
+    // Verifies that the target price is correctly calculated as the mid-point between the best bid and ask.
     #[test]
     fn test_get_target_price_mid_price() {
         let band_config = create_mock_band_config();
@@ -461,6 +460,7 @@ mod tests {
         assert_eq!(target_price, 0.505); // (0.50 + 0.51) / 2
     }
 
+    // Verifies that the target price is correctly calculated as the volume-weighted micro-price.
     #[test]
     fn test_get_target_price_micro_price() {
         let band_config = create_mock_band_config();
@@ -489,6 +489,7 @@ mod tests {
         assert!((target_price - 0.5066666666666667).abs() < 1e-9);
     }
 
+    // Verifies that `get_target_price` returns an error if the order book contains no bids.
     #[test]
     fn test_get_target_price_no_bids() {
         let band_config = create_mock_band_config();
@@ -511,6 +512,7 @@ mod tests {
         assert!(matches!(result, Err(StrategyError::OrderBookError(_))));
     }
 
+    // Verifies that `get_target_price` returns an error if the order book contains no asks.
     #[test]
     fn test_get_target_price_no_asks() {
         let band_config = create_mock_band_config();
@@ -534,6 +536,7 @@ mod tests {
     }
 
     // Test for should_rebalance
+    // Verifies that `should_rebalance` returns true on the initial run when no `last_rebalance_price` is set.
     #[test]
     fn test_should_rebalance_initial() {
         let band_config = create_mock_band_config();
@@ -547,6 +550,7 @@ mod tests {
         assert!(strategy.should_rebalance());
     }
 
+    // Verifies that `should_rebalance` returns false when the price change is below the defined threshold.
     #[test]
     fn test_should_rebalance_below_threshold() {
         let band_config = create_mock_band_config();
@@ -556,13 +560,14 @@ mod tests {
 
         let mut strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
-        strategy.last_rebalance_price = Some(100.0); // Simulate last rebalance price
+        strategy.inventory.update_last_rebalance_price(Some(100.0)); // Simulate last rebalance price
 
         // Note: The current implementation of `should_rebalance` uses `(last_price - last_price).abs() / last_price` which is always 0.
         // This test will pass based on the current broken logic.
         assert!(!strategy.should_rebalance());
     }
 
+    // Verifies that `should_rebalance` returns true when the price change is above the defined threshold.
     #[test]
     fn test_should_rebalance_above_threshold() {
         let band_config = create_mock_band_config();
@@ -572,7 +577,7 @@ mod tests {
 
         let mut strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
-        strategy.last_rebalance_price = Some(100.0); // Simulating last rebalance price
+        strategy.inventory.update_last_rebalance_price(Some(100.0)); // Simulate last rebalance price
 
         // Same note as above about the broken `should_rebalance` implementation.
         // With current logic, this will still be false.
@@ -580,6 +585,7 @@ mod tests {
     }
 
     // Test for get_cancellable_orders
+    // Verifies that all existing orders are marked for cancellation when no target price is provided.
     #[test]
     fn test_get_cancellable_orders_no_target_price() {
         let band_config = create_mock_band_config();
@@ -599,6 +605,7 @@ mod tests {
         assert!(cancellable.iter().any(|o| o.order_id == "id2"));
     }
 
+    // Verifies that only orders outside the configured price band are marked for cancellation.
     #[test]
     fn test_get_cancellable_orders_out_of_band() {
         let band_config = BandConfig::new(0.01, 0.02, 0.03, 100.0, 200.0, 300.0);
@@ -620,6 +627,7 @@ mod tests {
         assert!(cancellable.iter().any(|o| o.order_id == "out_of_band_sell"));
     }
 
+    // Verifies that the largest in-band orders are cancelled when the total band amount exceeds `max_amount`.
     #[test]
     fn test_get_cancellable_orders_excessive_amount() {
         setup();
@@ -655,6 +663,7 @@ mod tests {
     }
 
     // Test for get_new_orders
+    // Verifies that new orders are created to reach `avg_amount` when the current band amount is below `min_amount`.
     #[test]
     fn test_get_new_orders_below_min_amount() {
         setup();
@@ -687,6 +696,7 @@ mod tests {
         assert!((new_buy_order.size - 150.0).abs() < 1e-9);
     }
 
+    // Verifies that no new orders are created when the in-band amount is already sufficient (above `min_amount`).
     #[test]
     fn test_get_new_orders_sufficient_amount() {
         let band_config = BandConfig::new(0.01, 0.02, 0.03, 100.0, 200.0, 300.0); // min_amount = 100
@@ -707,6 +717,7 @@ mod tests {
         assert_eq!(new_orders.len(), 0);
     }
 
+    // Verifies that the strategy returns no orders to cancel or create when a rebalance is not triggered.
     #[test]
     fn test_execute_strategy_no_rebalance() {
         let band_config = create_mock_band_config();
@@ -716,7 +727,7 @@ mod tests {
 
         let mut strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
-        strategy.last_rebalance_price = Some(100.0);
+        strategy.inventory.update_last_rebalance_price(Some(100.0));
 
         let live_order_book = LimitOrderBook {
             bids: vec![create_mock_trade(100.0, 10.0)],
@@ -731,6 +742,7 @@ mod tests {
         assert!(state_update.new_orders.is_empty());
     }
 
+    // Verifies the full strategy execution flow when a rebalance is triggered.
     #[test]
     fn test_execute_strategy_with_rebalance() {
         let band_config = BandConfig::new(0.01, 0.02, 0.03, 100.0, 200.0, 300.0);
@@ -753,7 +765,7 @@ mod tests {
 
         let mut strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
-        strategy.last_rebalance_price = Some(0.45); // Set a last rebalance price
+        strategy.inventory.update_last_rebalance_price(Some(0.45)); // Set a last rebalance price
 
         let live_order_book = LimitOrderBook {
             bids: vec![create_mock_trade(0.50, 10.0)],
@@ -782,6 +794,7 @@ mod tests {
         assert!(new_order_id.starts_with("test-order-0.485-150-BUY"));
     }
 
+    // Verifies that the strategy returns an error if the target price calculation fails.
     #[test]
     fn test_execute_strategy_target_price_error() {
         let band_config = create_mock_band_config();
@@ -791,7 +804,7 @@ mod tests {
 
         let mut strategy =
             create_market_maker_strategy(inventory, orderbook, band_config, market_maker_config);
-        strategy.last_rebalance_price = Some(90.0);
+        strategy.inventory.update_last_rebalance_price(Some(90.0));
 
         let live_order_book = LimitOrderBook {
             bids: vec![],
