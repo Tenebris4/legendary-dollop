@@ -1,8 +1,9 @@
-use crate::traits::clients::ClobClient;
 use crate::errors::EngineError;
 use crate::strategy::Strategy;
+use crate::traits::clients::ClobClient;
 
-const TOKEN_ID: &str = "16419649354067298412736919830777830730026677464626899811394461690794060330642";
+const TOKEN_ID: &str =
+    "16419649354067298412736919830777830730026677464626899811394461690794060330642";
 
 pub trait Engine {
     async fn on_tick(&self, strategy: &mut impl Strategy) -> Result<(), EngineError>;
@@ -25,7 +26,9 @@ impl<C: ClobClient> Engine for MarketMakerEngine<C> {
         // This is a placeholder for the actual logic
         loop {
             let live_order_book = &self.clob_client.get_live_orderbook(TOKEN_ID)?;
-            let (cancellable_orders, new_orders) = strategy.execute_strategy(live_order_book).expect("Strategy execution failed");
+            let (cancellable_orders, new_orders) = strategy
+                .execute_strategy(live_order_book)
+                .expect("Strategy execution failed");
 
             strategy.log_entry(live_order_book);
         }

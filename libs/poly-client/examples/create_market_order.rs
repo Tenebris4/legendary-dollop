@@ -1,4 +1,4 @@
-use dotenv::dotenv;
+use dotenvy::dotenv;
 use poly_client::client::ClobClient;
 use poly_client::types::{MarketOrderArgs, OrderType};
 use std::env;
