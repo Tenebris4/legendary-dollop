@@ -6,6 +6,7 @@ members = [
     "core/domain",
     "core/infrastructure",
     "libs/db",
+    "libs/lockfree",
     "libs/logger",
     "libs/poly-client",
     "libs/utils"
