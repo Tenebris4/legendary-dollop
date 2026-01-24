@@ -1,9 +1,6 @@
 use utils::idgen::IdGenerator;
 use crate::orderbook::{Order, OrderSide, OrderStatus, TokenType};
 
-pub trait OrderBuilder {
-    fn build_order(&self, price: f64, size: f64, maker: Option<String>, taker: Option<String>, side: OrderSide) -> Order;
-}
 
 pub struct SnowFlakeOrderBuilder<G: IdGenerator> {
     id_generator: G,
