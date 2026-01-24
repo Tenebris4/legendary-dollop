@@ -2,9 +2,7 @@ use serde::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use domain::models::order::{OrderSide, OrderStatus, TokenType};
-
-
-
+use traits::message_passing::Sender;
 // If side = BUY
 // The Maker wants to buy the tokenId.
 // makerAmount: The amount of Collateral/Currency (e.g., USDC) the Maker is putting up to pay for the trade.

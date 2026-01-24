@@ -1,5 +1,5 @@
 pub mod clients;
-mod message_passing;
+pub mod message_passing;
 
 pub fn add(left: u64, right: u64) -> u64 {
     left + right

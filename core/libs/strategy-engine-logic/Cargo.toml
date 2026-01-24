@@ -1,0 +1,9 @@
+[package]
+name = "strategy-engine-logic"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+log = "0.4.29"
+domain = { path = "../domain" }
+orderbook-logic = { path = "../orderbook-logic" }

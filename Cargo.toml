@@ -3,11 +3,13 @@ resolver = "3"
 
 members = [
     "core/app",
-    "core/domain",
+    "core/libs/domain",
     "core/infrastructure",
     "core/orderbook",
     "core/strategy-engine",
     "core/traits",
+    "core/libs/orderbook-logic",
+    "core/libs/strategy-engine-logic",
     "libs/db",
     "libs/lockfree",
     "libs/logger",
