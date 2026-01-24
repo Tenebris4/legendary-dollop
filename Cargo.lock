@@ -1998,8 +1998,16 @@ dependencies = [
 name = "orderbook"
 version = "0.1.0"
 dependencies = [
+ "orderbook-logic",
+]
+
+[[package]]
+name = "orderbook-logic"
+version = "0.1.0"
+dependencies = [
  "domain",
  "serde",
+ "traits",
 ]
 
 [[package]]
@@ -2835,8 +2843,16 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "strategy-engine"
 version = "0.1.0"
 dependencies = [
+ "strategy-engine-logic",
+]
+
+[[package]]
+name = "strategy-engine-logic"
+version = "0.1.0"
+dependencies = [
  "domain",
  "log",
+ "orderbook-logic",
 ]
 
 [[package]]
@@ -3153,6 +3169,9 @@ dependencies = [
 [[package]]
 name = "traits"
 version = "0.1.0"
+dependencies = [
+ "domain",
+]
 
 [[package]]
 name = "try-lock"
