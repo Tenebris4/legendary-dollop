@@ -1,10 +1,13 @@
 name: cargo check
+
 on:
   push:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
 
+env:
+  CI_DIR: .github
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -13,5 +16,5 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Run tests
-        run: bash "${{ vars.CI_DIR }}/scripts/setup.sh"
+      - name: Run check
+        run: bash "$CI_DIR/scripts/build.sh"
