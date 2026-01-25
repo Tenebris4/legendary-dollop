@@ -9,12 +9,15 @@ on:
 env:
   CI_DIR: .github
 jobs:
-  build:
+  check:
     runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
+
+      - name: Setup rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
 
       - name: Run check
         run: bash "$CI_DIR/scripts/build.sh"
