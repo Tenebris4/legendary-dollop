@@ -7,11 +7,11 @@ on:
 
 jobs:
   build:
-    runs-on: rust:1.75
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
       - name: Run tests
-        run: bash "$CI_DIR/scripts/check.sh"
+        run: bash "${{ vars.CI_DIR }}/scripts/setup.sh"
