@@ -8,6 +8,7 @@ on:
 
 env:
   CI_DIR: .github
+  RUSTFLAGS: -Awarnings
 jobs:
   check:
     runs-on: ubuntu-22.04
